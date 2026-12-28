@@ -52,6 +52,8 @@ SEVERITIES = ("error", "warning", "info")
 _OPTIONAL_FIELDS = (
     "file", "line", "column", "schema", "object_type", "object_name",
     "app", "page", "hint",
+    # The release pair a codescan finding is a known false positive on (ADT #1140).
+    "known_false_positive",
 )
 
 

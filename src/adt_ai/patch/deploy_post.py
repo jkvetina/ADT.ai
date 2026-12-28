@@ -198,4 +198,35 @@ def verify_streamed(
     return reports
 
 
-__all__ = ["SCAN_TIMER", "EarlyRelease", "HeldLastRow", "scan_labels", "verify_streamed"]
+def gateway_for_app(
+    results: Sequence[Any],
+    gateways: dict[str, Any],
+) -> Callable[[int], Any]:
+    """The already-open connection to scan, or read back, each application on.
+
+    Moved here from `deploy_run` by ADT #1139, which reads back on it too.
+
+    The schema that deployed it, resolved out of the gateways the run opened at
+    the top rather than through the factory: `test_runner_deploy` pins that a
+    deploy connects once per schema and then stops connecting, and a
+    verification step is not a reason to open a second one. The first result row
+    wins if two ever name the same application, and an application whose schema
+    somehow has no gateway falls back to the only one the run used.
+    """
+    owners = {
+        app_id: result.schema
+        for result in reversed(results)
+        if (app_id := result.app_id) is not None
+    }
+    fallback = next(iter(gateways.values()), None)
+    return lambda app_id: gateways.get(owners.get(app_id, ""), fallback)
+
+
+__all__ = [
+    "SCAN_TIMER",
+    "EarlyRelease",
+    "HeldLastRow",
+    "gateway_for_app",
+    "scan_labels",
+    "verify_streamed",
+]

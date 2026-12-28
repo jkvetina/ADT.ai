@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from adt_ai.doctor._base import SQLCL_UPGRADE_ACTION, _version_key
+from adt_ai.doctor._base import SQLCL_UPGRADE_ACTION, _installed_version, _version_key
 from adt_ai.shared.codescan_settings import (
     CODESCAN_STORE,
     FAIL_ON_NONE,
@@ -48,9 +48,8 @@ def codescan_sqlcl_shortfall(
     """
     if root is None:
         return ""
-    version = str(installed or "").strip()
-    key = _version_key(version)
-    if not key or key >= _version_key(CODESCAN_SQLCL_FLOOR):
+    version = _installed_version(installed)
+    if not version or _version_key(version) >= _version_key(CODESCAN_SQLCL_FLOOR):
         return ""
     if _patch_gates(config):
         return version

@@ -7,6 +7,7 @@ from typing import Any
 from adt_ai.export_apex.inventory import ApexApplication
 from adt_ai.export_apex.merge_base import head_commit
 from adt_ai.shared.apex_store import ApexStore
+from adt_ai.shared.apexlang_hashes import tree_hashes
 from adt_ai.shared.row_values import row_value
 
 
@@ -65,6 +66,18 @@ def _record_application_merge_base(root: Path, app_id: int) -> None:
     """
     with ApexStore.load(root) as store:
         store.store_merge_base(app_id, head_commit(root))
+
+def _record_application_file_hashes(root: Path, app_id: int, tree: Path) -> None:
+    """Record the version of every APEXlang file the export just wrote (ADT #1138).
+
+    Read back off the tree rather than collected while writing: an APEXlang
+    export writes the whole application and prunes what it did not write, so
+    the tree IS the export, and the hashes come out in the form a deploy's live
+    export is reduced to (`shared/apexlang_hashes`). The application's previous
+    set is replaced, so a page APEX no longer holds has no version left.
+    """
+    with ApexStore.load(root) as store:
+        store.store_file_hashes(app_id, tree_hashes(tree), replace=True)
 
 def _store_workspace_developers(root: Path, rows: list[dict[str, Any]]) -> None:
     if not rows:

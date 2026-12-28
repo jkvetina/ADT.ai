@@ -224,7 +224,9 @@ A text payload is cut into chunks on whole characters, so an accented letter or 
 
 `<row-key>` keeps the letters the key actually holds, accents included: a row keyed `Plzeň` writes `Plzeň.body.txt`, not `Plzen.body.txt`. Only a character a filename cannot carry folds to `_`. A RAW key is named by its upper-case hex, the same text its CSV cell holds.
 
-Accented letters are composed first, so the same key spells the same filename whether the database handed it back as `ň` or as `n` followed by a combining caron. One export, identical on every platform. Two keys that still fold to one name are disambiguated by a short digest of the second, so no row overwrites another's sidecar.
+Accented letters are composed first, so the same key spells the same filename whether the database handed it back as `ň` or as `n` followed by a combining caron. One export, identical on every platform.
+
+Two keys folding to one name, such as (`A__B`, `C`) and (`A`, `B__C`), or two LOB columns differing only in case, give the second a short digest, so no file is shared. Every name of a schema is settled before its first file is written; two rows under one key stop the export with nothing written for that schema.
 
 `export_data` writes no `.gitignore` of its own. `adtai doctor -init` puts `**/data/*/*.sql` in the project root's, which keeps the generated payload scripts ignored while the table MERGE stays trackable.
 
@@ -342,7 +344,7 @@ With that bypass the same run writes all three `ADT_RLS_NOTES` rows. The section
 | -------------- | ---------- | ------- | ----------- |
 | `-name`, `--name` | Yes | tables with an existing DATA file | Table name pattern or patterns to export, with SQL-like `%` and `_` wildcards, resolved by table discovery in the database. `\` escapes a literal `_` or `%`, quoted: `-name 'APP\_SETTINGS'`. |
 | `-silent`, `--silent` | No | off | Suppress the per-table rows, keeping the banner, connection block, header and timer. |
-| `-backup`, `--backup` | No | off | Every row and column: no `where` filter, no `ignored_columns`. See backup.md. |
+| `-backup`, `--backup` | No | off | Every row and column: no `where` filter, no `ignored_columns`. See [backup.md](backup.md). |
 | `-groups`, `--groups` | No | off | Move action: reorganize already-exported table files into `data/<group>/` subfolders. Never connects or exports, and moves nothing until `-force`. See [Groups](#groups) above. |
 | `-force [GROUP]`, `--force [GROUP]` | No | off | With `-groups`, apply the listed moves. `-force GROUP` lands every prefix named in one uppercased folder instead of one per prefix, so it needs named prefixes. Without `-groups` it is an error, exit `2`. |
 

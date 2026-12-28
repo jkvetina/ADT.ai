@@ -53,7 +53,8 @@ from typing import Any
 
 from adt_ai.patch.apex_app_lock import PageLock
 from adt_ai.patch.apex_backup import ApexBackup, backup_line
-from adt_ai.patch.apex_files import files_lines, files_only, tree_files
+from adt_ai.patch.apex_file_drift import drift_judged_lines, import_files
+from adt_ai.patch.apex_files import files_lines, tree_files
 from adt_ai.patch.apex_import import (
     ApexTarget,
     AppTarget,
@@ -66,7 +67,6 @@ from adt_ai.patch.apex_lock import BuildStatusLock, build_status_line, hold_appl
 from adt_ai.patch.apex_signature import (
     ApexSignatures,
     collect_signatures,
-    drift_message,
     signature_lines,
 )
 from adt_ai.patch.apex_validate import (
@@ -117,6 +117,7 @@ class ApexImportItem:
     files_only      : tuple[Path, ...] = ()
     # A working copy's own alias, which APEX chose with its id (#1069).
     target_alias    : str = ""
+    drift_judged    : bool = False  # outside `files_only` #1138
 
     @property
     def file(self) -> str:
@@ -218,6 +219,7 @@ def prepare_apex_imports(
     account         : str = "",
     patch_name      : str = "",
     page_locks      : list[PageLock] | None = None,
+    file_rows       : Any = None,
 ) -> tuple[list[ApexImportItem], list[str | PrecheckIssue]]:
     """Resolve, stage and read every application this deploy imports.
 
@@ -306,19 +308,17 @@ def prepare_apex_imports(
             on_target = "" if lands.created else (
                 (held.signature or None) if held is not None and held.locked else None
             ),
-            # ADT #925: the author, read by the same lock before its write
-            # stamped the application with this deploy's own user.
+            # ADT #925: the author, read before the lock's write stamped its own.
             last_change = held.last_change if held is not None and held.locked else None,
             # ADT #962: reads the SOURCE app on its own recorded environment.
             target_env = target_env,
             owner      = owners.get(app_id, ""),
             signature_gateway_factory = signature_gateway_factory,
         )
-        if signatures.refused and not force:
-            raise PatchError(drift_message(signatures))
-        only = files_only(
-            root, resolved.path, patch_files, in_place=landing == app_id,
-            signatures=signatures, gateway=gateway_factory(owners.get(app_id, "")),
+        only, judged = import_files(  # the drift gate (#1138)
+            root, config, signatures, resolved.path, patch_files,
+            gateway_factory(owners.get(app_id, "")), force=force, created=lands.created,
+            rows=file_rows, alias=aliases.get(app_id, ""), account=account,
         )
         item = ApexImportItem(
             app_id          = app_id,
@@ -333,6 +333,7 @@ def prepare_apex_imports(
             explicit_target = target_id is not None,
             files_only      = only,
             target_alias    = lands.alias,
+            drift_judged    = judged,
         )
         # Built once here so what the script refuses (no alias to carry beside
         # `-id`, a path SQLcl cannot quote) refuses with the gates above, not
@@ -416,6 +417,7 @@ def run_apex_imports(
             status,
             "\n".join([
                 *signature_lines(item.signatures, forced=force),
+                *drift_judged_lines(item),
                 _source_line(item, root),
                 *files_lines(item.staged, item.files_only),
                 *(

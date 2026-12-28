@@ -1,8 +1,8 @@
 # Shipping an APEX application whole (adtai patch -app)
 
-`-app` ships an APEX application whole instead of as the components that changed, and it is the flag `patch -deploy` imports an APEXlang tree under. Which of the two whole-application formats that means is read off the repository, never off the flag. The import itself is on [patch_import.md](patch_import.md), the round trip around it on apex_round_trip.md.
+`-app` ships an APEX application whole instead of as the components that changed, and it is the flag `patch -deploy` imports an APEXlang tree under. Which of the two whole-application formats that means is read off the repository, never off the flag. The import itself is on [patch_import.md](patch_import.md), the round trip around it on [apex_round_trip.md](apex_round_trip.md).
 
-Over an `ords:` connection `-deploy -app` compiles the application tree on your machine and sends it to ORDS as one request, and the automatic revert after a failed scan (`deploy_revert_on_scan_failure`) posts its backup export whole. See connection_ords.md.
+Over an `ords:` connection `-deploy -app` compiles the application tree on your machine and sends it to ORDS as one request, and the automatic revert after a failed scan (`deploy_revert_on_scan_failure`) posts its backup export whole. See [connection_ords.md](connection_ords.md).
 
 <br>
 

@@ -18,8 +18,13 @@ from adt_ai.export_db.normalizer_identifiers import normalize_identifier_part
 # that find an object's name in its own definition line anchor on the keyword, so
 # they are given the spelling that is in the file rather than the one the type is
 # filtered by -- otherwise the owner is silently never resolved for this type.
+#
+# A materialized view log is the second: `MVIEW LOG` is ADT's own name for it and
+# the statement says `MATERIALIZED VIEW LOG ON <master>`, so under `keep_owner` its
+# file was the one left unqualified (`#1135`).
 DDL_KEYWORDS = {
     "MLE ENVIRONMENT": "MLE ENV",
+    "MVIEW LOG": "MATERIALIZED VIEW LOG ON",
 }
 
 
@@ -77,14 +82,30 @@ class NormalizationContext:
         what make the name resolve, and the file of a new object is always
         named lowercase, so the file can never be where that spelling comes from.
 
-        Deliberately NOT applied to the uppercase `DROP` preambles: those were
-        never the lowercase default, they are old-ADT parity pins, and following
-        the file there would rewrite DDL nobody asked about.
+        The file's spelling is deliberately NOT applied to the uppercase `DROP`
+        preambles: those were never the lowercase default, they are old-ADT
+        parity pins, and following the file there would rewrite DDL nobody
+        asked about. They read `drop_name` below.
         """
+        return self.quoted_name or self.object_display_name or self.object_name.lower()
+
+    @property
+    def drop_name(self) -> str:
+        """The object's name as its `DROP` guard spells it.
+
+        Uppercase for an ordinary name, the old-ADT parity pin. A name that
+        only resolves inside its quotes takes the same quoted spelling the
+        `CREATE` under the guard carries: upper-cased bare, the file of
+        `"Sales_Mv"` dropped `SALES_MV`, another object, and then could not
+        create the one it meant because that one was still there (`#1135`).
+        """
+        return self.quoted_name or self.object_name.upper()
+
+    @property
+    def quoted_name(self) -> str | None:
+        """The name inside its quotes, when it does not resolve without them."""
         quoted = normalize_identifier_part(f'"{self.object_name}"')
-        if quoted.startswith('"'):
-            return quoted
-        return self.object_display_name or quoted
+        return quoted if quoted.startswith('"') else None
 
 
 Normalizer = Callable[[list[str], NormalizationContext], list[str]]

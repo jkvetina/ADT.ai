@@ -106,6 +106,8 @@ class DoctorUpgradeMixin(DoctorHost):
         release: str,
     ) -> DoctorResult:
         stashed = False
+        stash_ref = ""
+        with_index = " --index"
         repo_root: Path | None = None
         try:
             repo_root = self._git_repo_root()
@@ -142,6 +144,9 @@ class DoctorUpgradeMixin(DoctorHost):
                     "adtai-update-autostash",
                 )
                 stashed = True
+                # Its commit, not `stash@{0}`, so the name still finds it after
+                # anything else is stashed on top (`#1128`).
+                stash_ref = self._git(repo_root, "rev-parse", "--short", "stash@{0}").strip()
             if tag:
                 self._git(repo_root, "checkout", tag)
             else:
@@ -155,7 +160,10 @@ class DoctorUpgradeMixin(DoctorHost):
                 self._git(repo_root, "pull")
             head_after = self._git_head(repo_root)
             if stashed:
-                self._git(repo_root, "stash", "pop")
+                # The checkout has moved, so the index may no longer fit it and
+                # the command named on a failure must not ask for it.
+                with_index = ""
+                self._pop_local_changes(repo_root)
                 stashed = False
             self.command_runner(
                 self._pip("install", "-e", str(repo_root)),
@@ -164,8 +172,10 @@ class DoctorUpgradeMixin(DoctorHost):
             )
         except Exception as error:
             if stashed:
+                kept = f" {stash_ref}" if stash_ref else ""
                 restore_message = (
-                    "    Local changes saved in git stash; run `git stash pop` to restore them."
+                    f"    Local changes saved in git stash{kept} (adtai-update-autostash); "
+                    f"run `git stash apply{with_index}{kept}` to restore them."
                 )
                 self._add(
                     lines,
@@ -178,6 +188,39 @@ class DoctorUpgradeMixin(DoctorHost):
         version = self._adt_ai_version(repo_root)
         self._end_action(lines, label, self._updated_outcome(version))
         return DoctorResult(lines=[], performed_actions=["adt-ai"], exit_code=0)
+
+    def _pop_local_changes(self, repo_root: Path) -> None:
+        """Pop the update's stash, staged hunks staged wherever git allows it.
+
+        `--index` (`#1128`) restores them staged. Git refuses it, before it
+        touches a file, when the update changed a line beside a staged hunk, so
+        the same stash is then popped without it (`#1145`): the edits come back
+        unstaged rather than not at all. A first pop that did reach the files
+        failed on their contents, which a second one cannot mend.
+        """
+        try:
+            self._git(repo_root, "stash", "pop", "--index")
+            return
+        except Exception:
+            if self._git(repo_root, "status", "--porcelain").strip():
+                self._leave_the_updated_files(repo_root)
+                raise
+        try:
+            self._git(repo_root, "stash", "pop")
+        except Exception:
+            self._leave_the_updated_files(repo_root)
+            raise
+
+    def _leave_the_updated_files(self, repo_root: Path) -> None:
+        """Take a conflicted pop back, the stash still holding every edit.
+
+        A conflict marker in ADT.ai's own source is a tool that no longer
+        starts, and the `git stash apply` on screen needs a tree with no
+        unmerged file. Nothing unmerged means git gave the edits back and
+        stopped on something else, so they stay where they are.
+        """
+        if self._git(repo_root, "ls-files", "--unmerged").strip():
+            self._git(repo_root, "reset", "--merge")
 
     def _upgrade_adt_ai_package(
         self,

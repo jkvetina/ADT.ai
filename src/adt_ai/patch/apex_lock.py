@@ -54,13 +54,14 @@ from adt_ai.patch.apex_app_lock import (
     release_app_lock,
     take_app_lock,
 )
+from adt_ai.patch.apex_change import LastChange, read_last_change
 from adt_ai.patch.apex_lock_report import (
     RUN_ONLY,
     build_status_line,
     build_status_log_text,
     build_status_timeline,
 )
-from adt_ai.patch.apex_signature import LastChange, read_last_change, read_target_signature
+from adt_ai.patch.apex_signature import read_target_signature
 from adt_ai.patch.sql_literal import escape_literal
 from adt_ai.shared import text_files
 from adt_ai.shared.apex_store import ApexStore

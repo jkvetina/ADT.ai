@@ -159,8 +159,9 @@ WARNING - APP 100 CHANGED SINCE YOUR EXPORT:
   3) create the patch again
 ```
 
-Each changed application gets its own warning. The rows are the ones the deploy refusal prints, and the first two steps are its own ([patch_import.md](patch_import.md)): fetch the live application, which records its new checksum, then reconcile your change with it. The patch is still written and the run exits `0`.
+Each changed application gets its own warning. The rows are the ones the deploy refusal prints, and the first two steps are its own ([patch_drift.md](patch_drift.md)): fetch the live application, which records its new checksum, then reconcile your change with it. The patch is still written and the run exits `0`.
 
+- **For a deploy back onto that application, it warns only about a change the deploy will refuse.** Under `-app <other id>` or `-app 0` it warns whenever the source moved. Where the deploy judges the files it imports ([patch_drift.md](patch_drift.md#judged-per-imported-file-deploy_drift_scope)), `-create` judges the same files inside the application's validation row, and a change on another page prints nothing. A `-target` other than the export's environment makes the deploy a promotion, which judges the whole application.
 - **The source application is read**, the one the tree was exported from, never the `-app <id>` it will land on.
 - **An application missing from the environment is not reported.** One with no recorded export is reported as `WARNING - APP <id> HAS NO RECORDED SIGNATURE:`, with the steps to export it, commit the export and create the patch again.
 - **A read that fails prints nothing**, since the deploy still checks.
@@ -210,7 +211,7 @@ BASELINE: 1 known, 1 new, 0 fixed
 
 Each finding is held to the baseline `adtai validate -codescan` keeps for the tree its file sits in ([validate_codescan.md](validate_codescan.md#the-baseline)), read for only the files this patch carries. The gate never records a baseline itself.
 
-`codescan_ignore` suppresses findings here exactly as it does for `validate -codescan`, each `file` read as the path from the project root ([validate_codescan.md](validate_codescan.md#suppressing-a-finding)). `codescan_rules` narrows what counts here as it does there ([validate_codescan.md](validate_codescan.md#the-rule-profile)).
+A known false positive fails nothing here either ([validate_codescan.md](validate_codescan.md#known-false-positives)). `codescan_ignore` suppresses findings here exactly as it does for `validate -codescan`, each `file` read as the path from the project root ([validate_codescan.md](validate_codescan.md#suppressing-a-finding)). `codescan_rules` narrows what counts here as it does there ([validate_codescan.md](validate_codescan.md#the-rule-profile)).
 
 **A file no baseline covers has every finding counted as new**, so a tree `validate -codescan` never scanned fails the gate rather than passing it. Run that first to accept what a tree already holds.
 

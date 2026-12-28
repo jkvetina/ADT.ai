@@ -92,7 +92,7 @@ def normalize_materialized_view(
     kept = _ensure_statement_semicolon(kept)
     return _drop_create_wrap(
         kept,
-        f"DROP MATERIALIZED VIEW {qualified(context.object_name.upper(), context)}",
+        f"DROP MATERIALIZED VIEW {qualified(context.drop_name, context)}",
         slash = _SLASH_AFTER_CREATE,
     )
 
@@ -114,7 +114,7 @@ def normalize_mview_log(
     kept = _ensure_statement_semicolon(kept)
     return _drop_create_wrap(
         kept,
-        f"DROP MATERIALIZED VIEW LOG ON {qualified(context.object_name.upper(), context)}",
+        f"DROP MATERIALIZED VIEW LOG ON {qualified(context.drop_name, context)}",
         slash = _SLASH_AFTER_CREATE,
     )
 

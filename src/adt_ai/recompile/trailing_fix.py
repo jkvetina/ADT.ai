@@ -7,10 +7,13 @@ this is the pass itself, one object at a time.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from adt_ai.recompile.contracts import RecompileReporter, RecompileRequest, TrailingAction
 from adt_ai.recompile.inventory import RecompileDiscovery, TrailingObject
 from adt_ai.recompile.queries import (
     build_disable_trigger_statement,
+    build_restore_trigger_ddl,
     build_trailing_source_ddl,
     build_trailing_view_ddl,
     count_trailing_view_lines,
@@ -117,6 +120,88 @@ def apply_trailing_fixes(
     return actions
 
 
+@dataclass(frozen=True)
+class TriggerRestore:
+    """The statements that put one INSTEAD OF trigger back on its view."""
+
+    trigger_name: str
+    statements: tuple[str, ...]
+
+
+def view_trigger_restores(
+    discovery: RecompileDiscovery,
+    candidate: TrailingObject,
+) -> list[TriggerRestore]:
+    """What re-creates a view's INSTEAD OF triggers, built before the view is replaced.
+
+    `CREATE OR REPLACE VIEW` drops every INSTEAD OF trigger on the view (ADT
+    #1133), so each one's stored source and state are read here, while they still
+    exist. Everything that could stop a trigger coming back raises here too, and
+    the caller then leaves the view completely untouched: a trigger another
+    schema owns, one with no stored source, and a disabled one whose DISABLE
+    cannot be written.
+    """
+    if candidate.object_type != "VIEW":
+        return []
+    restores: list[TriggerRestore] = []
+    for trigger in discovery.view_triggers(candidate.object_name):
+        if not trigger.is_own:
+            raise ValueError(
+                f"INSTEAD OF trigger {trigger.owner}.{trigger.trigger_name} belongs to "
+                "another schema, the view is left as it is"
+            )
+        lines = discovery.object_source("TRIGGER", trigger.trigger_name)
+        if not lines:
+            raise ValueError(
+                f"INSTEAD OF trigger {trigger.trigger_name} has no stored source, "
+                "the view is left as it is"
+            )
+        statements = [build_restore_trigger_ddl(lines)]
+        if trigger.disabled:
+            statements.append(build_disable_trigger_statement(trigger.trigger_name))
+        restores.append(TriggerRestore(trigger.trigger_name, tuple(statements)))
+    return restores
+
+
+def restore_view_triggers(
+    gateway: QueryGateway,
+    restores: list[TriggerRestore],
+    request: RecompileRequest,
+) -> str | None:
+    """Re-create each trigger; the error naming every one that did not come back.
+
+    A trigger declared `FOLLOWS` another is refused until that one exists, and
+    the catalog gives no order to create them in, so a refused trigger is tried
+    again for as long as a pass brings at least one back. Every trigger gets its
+    attempt before anything is reported, `-debug` included: stopping at the first
+    refusal would leave the rest of the view's triggers dropped.
+    """
+    pending = list(restores)
+    refusals: dict[str, Exception] = {}
+    while pending:
+        refused: list[TriggerRestore] = []
+        for restore in pending:
+            try:
+                for statement in restore.statements:
+                    gateway.execute(statement)
+            except Exception as exc:
+                refused.append(restore)
+                refusals[restore.trigger_name] = exc
+            else:
+                refusals.pop(restore.trigger_name, None)
+        if len(refused) == len(pending):
+            break
+        pending = refused
+    if not refusals:
+        return None
+    if request.debug:
+        raise next(iter(refusals.values()))
+    return "; ".join(
+        f"INSTEAD OF trigger {name} was not restored: {exc}"
+        for name, exc in refusals.items()
+    )
+
+
 def exec_trailing_fix(
     gateway: QueryGateway,
     discovery: RecompileDiscovery,
@@ -133,15 +218,26 @@ def exec_trailing_fix(
         else None
     )
     try:
+        # Written before the replace, so a name the statement refuses leaves the
+        # trigger as it is instead of replaced and armed (ADT #1154).
+        disable = (
+            build_disable_trigger_statement(candidate.object_name)
+            if (status or "").upper() == "DISABLED"
+            else None
+        )
+        # A view's INSTEAD OF triggers are read before the replace for the same
+        # reason, and with more at stake: the replace drops them (ADT #1133).
+        restores = view_trigger_restores(discovery, candidate)
         gateway.execute(ddl)
-        if (status or "").upper() == "DISABLED":
-            gateway.execute(build_disable_trigger_statement(candidate.object_name))
+        if disable:
+            gateway.execute(disable)
+        error = restore_view_triggers(gateway, restores, request)
         return TrailingAction(
             candidate.object_type,
             candidate.object_name,
             candidate.trailing_lines,
-            True,
-            None,
+            error is None,
+            error,
         )
     except Exception as exc:
         if request.debug:

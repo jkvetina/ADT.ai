@@ -51,6 +51,7 @@ from adt_ai.cli.patch_create_render import (
 )
 from adt_ai.cli.patch_create_upfront import print_create_commit_listings_upfront
 from adt_ai.cli.patch_hash_mode import HashSelection, apply_hash_mode, hash_mode_error
+from adt_ai.cli.patch_inputs import deploying_account
 from adt_ai.cli.patch_preview_render import _content_mode, _selected_content_modes
 from adt_ai.patch import settings as patch_settings
 from adt_ai.patch.apex_import import AppIdTemplate, WorkingCopy, resolve_target
@@ -426,6 +427,7 @@ def build_database_patch(
         # lands on, and `DEPLOY.sql` says so between `init` and `end`.
         target_app_id = target.target_id,
         target_env = args.target,
+        apex_account = deploying_account(args, root),
         # Resolved above, so a re-create rewrites THAT folder rather than
         # minting a second one from the string that selected it (ADT #289).
         folder     = selection.selected_folder.path if selection.selected_folder else None,

@@ -41,6 +41,12 @@ _SUMMARY_RE     = re.compile(
     r"(\d+)\s+files?,\s+(\d+)\s+" + re.escape(_SUMMARY_MARKER), re.IGNORECASE
 )
 
+#: What SQLcl's `version` command prints ahead of the scan (ADT #1140),
+#: `Oracle SQLDeveloper Command-Line (SQLcl) version: 26.3.1.0 build: ...`; the
+#: known false positives are keyed on it. Captured in `version.txt`.
+_VERSION_MARKER = "(SQLcl) version:"
+_VERSION_RE     = re.compile(re.escape(_VERSION_MARKER) + r"\s*(\d+(?:\.\d+)*)")
+
 
 @dataclass(frozen=True)
 class Finding:
@@ -74,6 +80,8 @@ class TreeScan:
     raw      : str
     #: How many files SQLcl says it read, ``None`` when it never said.
     files    : int | None = None
+    #: The SQLcl release the scan ran on, ``""`` when the console never said.
+    sqlcl    : str = ""
 
     @property
     def failed(self) -> bool:
@@ -86,18 +94,25 @@ def parse_codescan(console: str, report: str | None, tree: Path) -> TreeScan:
     body = console or ""
     summary = _SUMMARY_RE.search(body)
     files = int(summary.group(1)) if summary else None
+    sqlcl = sqlcl_release(body)
     if report is not None and report.strip():
         findings = _findings(report, tree)
         if findings is None:
-            return TreeScan(UNRECOGNISED, (), f"{body.rstrip()}\n{report}", files)
-        return TreeScan(FINDINGS if findings else CLEAN, findings, body, files)
+            return TreeScan(UNRECOGNISED, (), f"{body.rstrip()}\n{report}", files, sqlcl)
+        return TreeScan(FINDINGS if findings else CLEAN, findings, body, files, sqlcl)
     if summary is None:
-        return TreeScan(UNRECOGNISED, (), body, files)
+        return TreeScan(UNRECOGNISED, (), body, files, sqlcl)
     if files == 0:
-        return TreeScan(EMPTY, (), body, files)
+        return TreeScan(EMPTY, (), body, files, sqlcl)
     if int(summary.group(2)) == 0:
-        return TreeScan(CLEAN, (), body, files)
-    return TreeScan(UNRECOGNISED, (), body, files)
+        return TreeScan(CLEAN, (), body, files, sqlcl)
+    return TreeScan(UNRECOGNISED, (), body, files, sqlcl)
+
+
+def sqlcl_release(console: str) -> str:
+    """The release SQLcl's `version` line names, ``""`` when the console has none."""
+    match = _VERSION_RE.search(console or "")
+    return match.group(1) if match else ""
 
 
 def _findings(report: str, tree: Path) -> tuple[Finding, ...] | None:
@@ -156,4 +171,5 @@ __all__ = [
     "Finding",
     "TreeScan",
     "parse_codescan",
+    "sqlcl_release",
 ]

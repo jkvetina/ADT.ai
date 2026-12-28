@@ -87,6 +87,29 @@ def _kept(backup: Any) -> str:
     return f"{location.parent.name}/{location.name}"
 
 
+def print_apex_readbacks(readbacks: Sequence[Any]) -> None:
+    """`ERROR - READBACK DIFFERS:` for each application that did not read back (ADT #1139).
+
+    Jan's pick A, 2026-12-09, the shape of the drift refusal: a headline, what
+    was left as it is, the files, the way out. Nothing for a match. Printed on
+    stdout under the `VERIFYING APPLICATIONS:` rows after the deploy, one block
+    per application, like `print_apex_reverts` beside it.
+    """
+    from adt_ai.patch.apex_readback import readback_lines
+
+    differing = [report for report in readbacks if report.differs]
+    if not differing:
+        return
+    print_adt_header("ERROR - READBACK DIFFERS:")
+    for index, report in enumerate(differing):
+        if index:
+            print()
+        for line in readback_lines(report):
+            print(line)
+    print()
+
+
 __all__ = [
+    "print_apex_readbacks",
     "print_apex_reverts",
 ]

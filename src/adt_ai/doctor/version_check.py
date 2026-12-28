@@ -143,7 +143,7 @@ class DoctorVersionMixin(DoctorLatestVersionMixin):
         """The status word beside the installed SQLcl version.
 
         The APEXlang floor outranks everything else this row can say (ADT #723).
-        A SQLcl too old to export APEXlang correctly is a broken prerequisite on
+        A SQLcl too old for the project's APEXlang exports is a broken prerequisite on
         a project whose own exports prove the floor applies, and `UPDATE` would
         report that as an offer the reader may decline.
 

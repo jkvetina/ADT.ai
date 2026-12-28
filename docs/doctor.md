@@ -100,6 +100,10 @@ For ADT.ai itself, an editable or git install is compared against its own config
 
 A git checkout reads `UPDATE` only when `-update`'s pull would move it: its `HEAD` is an ancestor of `origin`'s, or `origin` holds commits it has never fetched. A checkout ahead of `origin`, or on a feature branch, is current.
 
+`-update` on a checkout with local changes stashes them around `git pull` and gives them back, staged hunks staged and the rest unstaged. Where the update changed a line beside a staged hunk, git cannot restore the staging, and the staged hunks come back unstaged.
+
+When a tracked edit conflicts with the update, every edit stays in the stash. The checkout then holds the updated files with no conflict marker in them, so ADT.ai still starts, and the screen names the stash with the command that brings the edits back.
+
 A normal wheel installed inside another repository's `.venv` is still a package install. `doctor` does not mistake that enclosing repository for an editable ADT.ai checkout, and therefore cannot pull, stash, or switch the wrong project.
 
 <br>
@@ -111,7 +115,7 @@ A normal wheel installed inside another repository's `.venv` is still a package 
 - `-update` appears when ADT.ai, `oracledb` or SQLcl is behind. `oracledb` counts because the full update reinstalls `requirements.txt`.
 - `-sqlcl` appears only when SQLcl itself is behind, or when it is below one of the two floors below.
 - A schema folder rename appears when the exported tree disagrees with the case your layout would write.
-- The APEXlang SQLcl floor appears when this project exports APEXlang and your SQLcl is too old to do it correctly.
+- The APEXlang SQLcl floor appears when this project exports APEXlang and your SQLcl is too old for those exports.
 - The codescan SQLcl floor appears when this project gates on `validate -codescan` or `patch_codescan` and your SQLcl is older than the release it was measured on.
 
 When none applies the whole section is omitted, header included: an up-to-date machine is offered nothing. Under `-update` and `-sqlcl` it always prints, because there it reports the actions that ran.
@@ -154,9 +158,18 @@ ACTIONS:
   Run `adtai doctor -sqlcl` to upgrade SQLcl only.
 ```
 
+The row on what 26.2.2 fixed is there only below 26.2.2. An export can ask for more. Each one records the APEX release it was taken on (`mmdVersion` in `.apex/apexlang.json`), and an older SQLcl refuses the application with an upgrade message of its own. The newest release recorded counts, and the higher number wins:
+
+| APEX | SQLcl | Evidence |
+| ---- | ----- | -------- |
+| APEX 26.1 | 26.1.2 | APEXREST's README, commit `7e5aebc7`: "Use SQLcl 26.1.2 for APEX 26.1 and SQLcl 26.3 for APEX 26.2." |
+| APEX 26.2 | 26.3 | The same sentence. Measured on a 26.2 application: SQLcl 26.1.2, 26.2.1 and 26.2.2 refuse it, 26.3.0 and 26.3.1 compile it. |
+
+No Oracle page states a minimum SQLcl per APEX release. A release newer than the last row needs an SQLcl of at least its own number. Exports on 26.1, or with no readable release, stay at 26.2.2.
+
 Only a project that already holds `apexlang/` exports at its configured export shape (`path_apex` / `apex_path_app` / `apexlang`, the same shape [validate](validate.md) matches) is held to the floor. A database-only project has no reason to care which SQLcl it has, and `doctor` still diagnoses a machine that has no project at all.
 
-The verdict compares your installed version against a fixed number, so `-offline` reports it exactly as a plain run does.
+The verdict reads your installed version and your repository, so `-offline` reports it exactly as a plain run does.
 
 <br>
 
@@ -164,7 +177,7 @@ The verdict compares your installed version against a fixed number, so `-offline
 
 [`validate -codescan`](validate_codescan.md) needs **SQLcl 26.3 or newer**, the release its report format was measured on. Below it the `SQLcl` row reads `FAIL`, the run exits non-zero, and `ACTIONS:` names both numbers and the `-sqlcl` upgrade, printed once when both floors apply.
 
-A project that has run codescan, so holds `config/internal/codescan.db`, and gates on it is held to it: `codescan_fail_on: none` reads the scan as a report and is not. So is any project with `patch_codescan` at `warn` or `block`, since every `patch -create` then runs the scan.
+A project that has run codescan, so holds `config/internal/codescan.db`, and gates on it is held to it: `codescan_fail_on: none` reads the scan as a report and is not. So is any project with `patch_codescan` at `warn` or `block`, since every `patch -create` then runs the scan. When `sql -V` fails there is no version to judge, so neither floor applies.
 
 <br>
 

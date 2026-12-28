@@ -236,7 +236,7 @@ Nine flags mean the same thing wherever they are accepted, so they are documente
 | `-debug`, `--debug` | No | off | Show the input parameters and the SQL behind the run, and keep Python tracebacks for troubleshooting. |
 | `-beep [THEME]`, `--beep [THEME]` | No | off | Force the completion chime on for this run, optionally using a theme override such as `-beep zelda`. |
 | `-nobeep`, `--nobeep` | No | off | Suppress completion sounds for this run; this wins over `chime_theme` and `-beep`. |
-| `-json`, `--json` | No | off | Print one JSON object with the run's errors, findings, written files and counts instead of the screen, for an agent or a script. The shape is on json.md. |
+| `-json`, `--json` | No | off | Print one JSON object with the run's errors, findings, written files and counts instead of the screen, for an agent or a script. The shape is on [json.md](json.md). |
 
 <br>
 

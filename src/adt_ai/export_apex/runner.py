@@ -33,6 +33,7 @@ from adt_ai.export_apex.inventory import ApexApplication
 from adt_ai.export_apex.metadata import (
     _merge_app_groups,
     _parse_app_group_blocks,
+    _record_application_file_hashes,
     _record_application_merge_base,
     _render_app_group_blocks,
     _store_application_checksum,
@@ -385,7 +386,7 @@ class ApexExportRunner(
                     # ended the run, and a tree it did not finish is not compiled.
                     continue
                 self._store_checksum(request, application, checksum)
-                self._record_merge_base(request, application)
+                self._record_merge_base(request, application, resolver)
                 # Reached only when every requested format wrote successfully, so
                 # an app that raised mid-export keeps its previous watermarks.
                 self._advance_watermarks(request, application, candidate, store)
@@ -426,6 +427,7 @@ class ApexExportRunner(
         self,
         request     : ApexExportRequest,
         application : ApexApplication,
+        resolver    : Any = None,
     ) -> None:
         """Record what the APEXlang tree this run wrote descends from.
 
@@ -439,6 +441,12 @@ class ApexExportRunner(
         ):
             return
         _record_application_merge_base(request.root, application.app_id)
+        # Beside the base, the version of each file the tree now holds: what a
+        # deploy judging a drift per imported file compares (ADT #1138).
+        if resolver is not None:
+            _record_application_file_hashes(
+                request.root, application.app_id, resolver.apexlang_root(application)
+            )
 
 
 __all__ = [

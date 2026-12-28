@@ -73,7 +73,30 @@ def files_only(
     * **APEX 26.2 or later**, asked last because it is the one fact that costs
       a query.
     """
-    if not in_place or not signatures.on_target or signatures.refused:
+    if signatures.refused:
+        return ()
+    return candidate_files(
+        root, tree, patch_files, in_place=in_place, signatures=signatures, gateway=gateway
+    )
+
+
+def candidate_files(
+    root        : Path,
+    tree        : Path,
+    patch_files : list[str],
+    *,
+    in_place    : bool,
+    signatures  : ApexSignatures,
+    gateway     : Any,
+) -> tuple[Path, ...]:
+    """`files_only`'s answer before the drift verdict is read (ADT #1138).
+
+    Every condition of `files_only` but the last, so a drifted deploy can ask
+    which files it WOULD import alone, and judge the drift on those files only
+    (`apex_file_drift`). Empty is the whole tree, which judges the whole
+    application as before.
+    """
+    if not in_place or not signatures.on_target:
         return ()
     try:
         prefix = tree.resolve().relative_to(root.resolve()).as_posix() + "/"

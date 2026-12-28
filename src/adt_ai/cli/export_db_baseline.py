@@ -43,9 +43,10 @@ again; replacing everything would wipe the APEX entries `export_db` never sees.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from adt_ai.cli import json_findings_database
 from adt_ai.cli.constants import PatchRequest, print_adt_header
@@ -53,6 +54,13 @@ from adt_ai.cli.context import _flatten_arg_groups, _project_relative
 from adt_ai.cli.patch_hash_mode import BASELINE_STAMP_FORMAT, print_baseline_stats
 from adt_ai.cli.patch_preview_render import patch_scan_commits
 from adt_ai.export_db.files import ObjectWritePlan
+from adt_ai.patch.baseline_identity import (
+    combine_identities,
+    identity_header_lines,
+    read_baseline_identity,
+    read_identity,
+    rebound_identity,
+)
 from adt_ai.patch.baseline_tables import write_baseline_tables
 from adt_ai.patch.hashes import replace_measured_scope, resolve_baseline_path
 from adt_ai.patch.layout import database_object_type, database_schema, is_database_path
@@ -147,12 +155,17 @@ def write_measured_baseline(
     *,
     override: str | None,
     tables: Mapping[str, str] | None = None,
+    identities: Sequence[Any] = (),
 ) -> None:
     """Fold what this run READ into the environment's baseline.
 
     ``tables`` lands beside the log under the same scope rule (ADT #857): a
     table this run's schemas no longer hold loses its stored file too.
+    ``identities`` are the database each schema's block read (ADT #1142), and
+    the baseline is bound to it: reading the target is what recording it again
+    means, so a baseline recorded on another database is rebound here.
     """
+    identity = combine_identities(identities)
     target_env = environment or "-"
     path = resolve_baseline_path(root, config, target_env, override)
     covered_schemas = {schema.upper() for schema in schemas}
@@ -170,6 +183,9 @@ def write_measured_baseline(
         covered    = covered,
         target_env = target_env,
         stamp      = datetime.now().strftime(BASELINE_STAMP_FORMAT),
+        identity_lines = identity_header_lines(
+            rebound_identity(read_baseline_identity(path), identity)
+        ),
     )
     if tables is not None:
         write_baseline_tables(written, tables, covered=covered)
@@ -180,6 +196,19 @@ def write_measured_baseline(
     # The same counts the table above prints; the file is already an artifact
     # through the writer (ADT #1070).
     json_findings_database.export_baseline(counts)
+
+
+def read_measured_identity(
+    identities: list[object],
+    gateway_factory: Callable[[str], Any],
+    schema: str,
+) -> None:
+    """Read one schema's database, as its `CONNECTING TO` block's first act.
+
+    Passed in as the block's `before_versions`, the one point where a header is
+    on screen with nothing under it, so the read is announced (ADT #1142).
+    """
+    identities.append(read_identity(gateway_factory(schema), schema))
 
 
 def commits_at_hashes(
@@ -216,6 +245,7 @@ __all__ = [
     "measured_hashes",
     "measured_tables",
     "narrowing_flags",
+    "read_measured_identity",
     "refusal",
     "write_measured_baseline",
 ]

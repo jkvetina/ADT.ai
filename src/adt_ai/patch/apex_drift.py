@@ -24,6 +24,12 @@ is where the deploy writes; the question here is whether anybody moved the
 application the tree came from, which on a retarget is the only one somebody
 else edits.
 
+**It warns only about a drift the deploy will refuse** (ADT #1146). Since ADT
+#1138 a deploy that imports only the patch's files is refused only when one of
+those files changed, so the warning asks the deploy's own questions
+(`apex_file_drift`) and says nothing when none did. `PlannedDeploy` is what the
+command line tells `-create` about that deploy.
+
 APEXlang trees only. ADT #956 was to extend this to the other formats and the
 database objects, and Jan moved it to the deploy instead: *"If someone deployed
 something to target after we created our patch, thats bad"*, while a colleague
@@ -32,35 +38,73 @@ working on the source meanwhile is not. `locks/check_apps.sql` is that guard.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from dataclasses import replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from adt_ai.patch import apex_signature
+from adt_ai.patch.apex_change import read_last_change
+from adt_ai.patch.apex_file_drift import (
+    FileDrift,
+    attributed,
+    judge_drift,
+    judged_per_file,
+)
+from adt_ai.patch.apex_files import candidate_files
+from adt_ai.patch.apex_import import AppTarget, WorkingCopy, landing_id
+from adt_ai.patch.apex_release import patch_trees
 from adt_ai.patch.apex_signature import (
     UNKNOWN,
     ApexSignatures,
     change_rows,
     export_command,
-    read_last_change,
     read_target_signature,
     recorded_export,
 )
-from adt_ai.patch.layout import apex_app_id, is_apexlang_path
 from adt_ai.patch.selection import apex_owner_schemas
 from adt_ai.validate.files import ValidateTarget
 
 
+@dataclass(frozen=True)
+class PlannedDeploy:
+    """The deploy `-create` predicts, as far as its command line names one (ADT #1146).
+
+    ``files`` are the patch's own paths, the list `-deploy` reads back off the
+    folder. ``target_env`` is `-target`, and naming another environment than the
+    export's makes the deploy a promotion, judged on the whole application.
+    Empty means none was named: the deploy is then taken to go back where the
+    export came from. ``target_app_id`` is where `-app <id>` lands the tree, and
+    ``account`` the developer it would deploy as (ADT #1147).
+    """
+
+    config        : Mapping[str, Any]
+    files         : Sequence[str]
+    target_env    : str = ""
+    target_app_id : AppTarget | None = None
+    account       : str = ""
+
+    def in_place(self, app_id: int) -> bool:
+        """Does the tree land on the application it was exported from?"""
+        if isinstance(self.target_app_id, WorkingCopy):
+            return False
+        return landing_id(self.target_app_id, app_id) in (None, app_id)
+
+    def promotes(self, export_env: str) -> bool:
+        """Does it cross from the environment the export recorded to another?"""
+        return bool(export_env and self.target_env) and (
+            export_env.upper() != self.target_env.upper()
+        )
+
+
 def changed_applications(
     root            : Path,
-    config          : dict[str, Any],
-    files           : list[str],
+    planned         : PlannedDeploy,
     gateway_factory : Callable[[str, str], Any] | None,
     *,
     already_read    : Mapping[int, ApexSignatures | None] | None = None,
 ) -> list[ApexSignatures]:
-    """Every APEXlang application in ``files`` that `-deploy` would refuse.
+    """Every APEXlang application in the patch that `-deploy` would refuse.
 
     One live read per application, on the connection of the environment the
     export recorded (``gateway_factory(environment, schema)``, ADT #962; an
@@ -80,21 +124,17 @@ def changed_applications(
     """
     if gateway_factory is None:
         return []
-    app_ids = sorted({
-        app_id
-        for path in files
-        if is_apexlang_path(path, config) and (app_id := apex_app_id(path, config)) is not None
-    })
-    if not app_ids:
+    trees = patch_trees(root, dict(planned.config), planned.files)
+    if not trees:
         return []
     answers = already_read or {}
     reader = gateway_factory if already_read is None else None
     owners = apex_owner_schemas(root)
     changed: list[ApexSignatures] = []
-    for app_id in app_ids:
+    for app_id, tree in trees:
         drift = (
             answers[app_id] if app_id in answers
-            else application_drift(root, app_id, owners.get(app_id, ""), reader)
+            else application_drift(root, app_id, owners.get(app_id, ""), reader, planned, tree)
         )
         if drift is not None:
             changed.append(drift)
@@ -106,11 +146,14 @@ def application_drift(
     app_id          : int,
     owner           : str,
     gateway_factory : Callable[[str, str], Any] | None,
+    planned         : PlannedDeploy,
+    tree            : Path,
 ) -> ApexSignatures | None:
     """One application's answer for `changed_applications`: its signatures, or None.
 
     None when `-deploy` would not refuse it, when the live read failed, or when
-    the answer needs a live read and ``gateway_factory`` is None.
+    the answer needs a live read and ``gateway_factory`` is None. ``tree`` is
+    the exported tree ``planned`` ships.
     """
     recorded = recorded_export(root, app_id)
     signatures = ApexSignatures(
@@ -133,7 +176,38 @@ def application_drift(
     signatures = replace(signatures, on_target=on_target)
     if not signatures.refused:
         return None
-    return replace(signatures, last_change=read_last_change(gateway, app_id))
+    drift = _judged(gateway, root, tree, signatures, planned, recorded.checksum_env)
+    if drift is not None and drift.passed:
+        return None
+    signatures = replace(signatures, last_change=read_last_change(gateway, app_id))
+    return attributed(gateway, root, signatures, drift, planned.account)
+
+
+def _judged(
+    gateway    : Any,
+    root       : Path,
+    tree       : Path,
+    signatures : ApexSignatures,
+    planned    : PlannedDeploy,
+    export_env : str,
+) -> FileDrift | None:
+    """The verdict on the files the deploy imports, None when it judges the application.
+
+    `apex_file_drift.import_files`' own questions in its own order, so the
+    warning and the refusal it predicts cannot come to disagree. A promotion
+    carries the source's checksum as ``on_source`` there, and does here.
+    """
+    if planned.promotes(export_env):
+        signatures = replace(signatures, on_source=signatures.on_target)
+    only = candidate_files(
+        root, tree, list(planned.files),
+        in_place=planned.in_place(signatures.app_id), signatures=signatures, gateway=gateway,
+    )
+    if not judged_per_file(planned.config, signatures, only):
+        return None
+    return judge_drift(
+        gateway, root, planned.config, signatures, tree, only, label=str(signatures.app_id)
+    )
 
 
 class DriftReads:
@@ -141,15 +215,22 @@ class DriftReads:
 
     Jan: each `VALIDATING APEXLANG APPS:` row stays open through both the SQLcl
     compile and the live checksum read, and its clock covers both -- same
-    apps, no new line. `read` is the hook `ValidateRunner` calls between a
+    apps, no new line. A drift judged per file exports the application under
+    that same row (ADT #1146). `read` is the hook `ValidateRunner` calls between a
     tree's clean compile and its row's close (`ValidateRequest.after_compile`);
     `changed_applications(..., already_read=answers)` then reports from what
     it found. A failed compile is never read: the build refuses right after.
     """
 
-    def __init__(self, root: Path, gateway_factory: Callable[[str, str], Any] | None) -> None:
+    def __init__(
+        self,
+        root            : Path,
+        gateway_factory : Callable[[str, str], Any] | None,
+        planned         : PlannedDeploy,
+    ) -> None:
         self.root = root
         self.gateway_factory = gateway_factory
+        self.planned = planned
         self.answers: dict[int, ApexSignatures | None] = {}
 
     def read(self, target: ValidateTarget) -> None:
@@ -157,7 +238,7 @@ class DriftReads:
             return
         owner = apex_owner_schemas(self.root).get(target.app_id, "")
         self.answers[target.app_id] = application_drift(
-            self.root, target.app_id, owner, self.gateway_factory
+            self.root, target.app_id, owner, self.gateway_factory, self.planned, target.path
         )
 
 
@@ -214,6 +295,7 @@ def recovery_steps(signatures: ApexSignatures) -> list[str]:
 
 __all__ = [
     "DriftReads",
+    "PlannedDeploy",
     "application_drift",
     "changed_applications",
     "drift_warning_rows",

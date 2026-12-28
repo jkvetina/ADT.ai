@@ -28,7 +28,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from adt_ai.patch.apex_drift import DriftReads, changed_applications
+from adt_ai.patch.apex_drift import DriftReads, PlannedDeploy, changed_applications
 from adt_ai.patch.apex_import import AppTarget, one_target_refusal
 from adt_ai.patch.apex_release import ReleaseReads
 from adt_ai.patch.apex_validate import ApexlangValidation, check_patch_trees
@@ -112,6 +112,7 @@ def build_database_patch(
     files_ws: bool = False,
     hash_tables: Mapping[str, str] | None = None,
     target_app_id: AppTarget | None = None,
+    apex_account: str = "",
     signature_gateway_factory: Callable[[str, str], Any] | None = None,
     validation: ApexlangValidation | None = None,
     stages: PatchBuildStages | None = None,
@@ -140,15 +141,17 @@ def build_database_patch(
 
     ``target_env`` no longer shapes anything written here (#924 F33): the
     install scripts are the same for every target and `-deploy -target`
-    resolves their environment-specific lines. It stays in the signature
-    because `-create -target` still names the connection its table ALTERs use,
-    which reaches this build through ``gateway_factory``.
+    resolves their environment-specific lines. `-create -target` still names the
+    connection its table ALTERs use, which reaches this build through
+    ``gateway_factory``, and the deploy its drift warning predicts (ADT #1146).
 
     ``target_app_id`` is `-app <id>`'s target half (ADT #935): an APEXlang
     application's `init` and `end` scripts, their SPOOL and so their logs are
     named for the id the import lands on, and `DEPLOY.sql` says between them
     which application is imported as which. One id over two APEXlang
     applications is refused before anything is written, as `-deploy` refuses it.
+
+    ``apex_account`` is the developer the predicted deploy runs as (ADT #1147).
 
     ``signature_gateway_factory`` is the drift warning's own connection (ADT
     #962), separate from ``gateway_factory``: the warning reads the export's
@@ -160,7 +163,6 @@ def build_database_patch(
     anything is written, and a refused one raises ``ApexlangValidationError``.
     `None` compiles nothing, which is every caller but the CLI.
     """
-    del target_env
     # Ahead of every write, and ahead of the file selection, so a refusal costs
     # nothing and leaves nothing behind.
     require_forced_refresh(folder, force=force)
@@ -196,7 +198,9 @@ def build_database_patch(
     # validation row, between its compile and its close (ADT #988, Jan: the row
     # stays open through both, and its clock covers both). Read here, after
     # the rows had closed, it ran under a screen of finished rows.
-    drift = DriftReads(root, signature_gateway_factory)
+    # It answers for the deploy this command line names (ADT #1146).
+    planned = PlannedDeploy(config, files, target_env or "", target_app_id, apex_account)
+    drift = DriftReads(root, signature_gateway_factory, planned)
     # ADT #1064's release probe rides the same rows, after the drift read.
     releases = ReleaseReads(root, gateway_factory, after=drift.read)
     apex_notes = check_patch_trees(root, config, files, validation, after_compile=releases.read)
@@ -239,7 +243,7 @@ def build_database_patch(
     # a caller that compiles nothing (``validation`` None, no console) still
     # reads here.
     changed_apps = changed_applications(
-        root, config, files, signature_gateway_factory,
+        root, planned, signature_gateway_factory,
         already_read=drift.answers if validation is not None else None,
     )
     # ADT #1064: a tree exported on an older APEX than the target runs, asked

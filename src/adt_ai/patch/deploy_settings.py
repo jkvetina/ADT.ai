@@ -178,6 +178,45 @@ def revert_on_scan_failure(config: dict[str, Any]) -> bool:
     return flag_value(config, "deploy_revert_on_scan_failure")
 
 
+def verify_readback(config: dict[str, Any]) -> bool:
+    """`deploy_verify_readback`: read an in-place import back and record its base.
+
+    Off by default (Jan, 2026-12-09), and then a deploy is what it was before
+    ADT #1139. On, a `patch -deploy -app` that landed an application on its own
+    id, in the environment its tree was exported from, exports the files it
+    imported and compares them with the tree: a match records the
+    application's new checksum as the base the next deploy compares against,
+    and a difference fails the deploy, leaving the application as imported.
+    """
+    from adt_ai.patch.settings import flag_value
+
+    return flag_value(config, "deploy_verify_readback")
+
+
+#: `deploy_drift_scope`'s two values (ADT #1138, Jan's pick, 2026-12-09).
+DRIFT_SCOPE_FILES = "files"
+DRIFT_SCOPE_APP   = "app"
+DRIFT_SCOPES      = (DRIFT_SCOPE_FILES, DRIFT_SCOPE_APP)
+
+
+def drift_scope(config: dict[str, Any]) -> str:
+    """`deploy_drift_scope`: what a `patch -deploy -app` judges when the app moved.
+
+    `files` by default: when the application's checksum moved since the export,
+    an import of only the patch's files into the application's own id on APEX
+    26.2 is refused only when one of THOSE files changed on the target since the
+    last export recorded it, so a change somebody made to another page passes.
+    `app` refuses any change to the application, which is every release before
+    ADT #1138. A whole-tree import, a retarget and a target below 26.2 judge the
+    whole application under either value.
+
+    An unknown value falls back to `files`, the shipped default, for the reason
+    `deploy_build_status` gives.
+    """
+    value = str(config.get("deploy_drift_scope") or "").strip().lower()
+    return value if value in DRIFT_SCOPES else DRIFT_SCOPE_FILES
+
+
 def deploy_build_status(config: dict[str, Any]) -> str:
     """`deploy_build_status`: hold the application shut while the deploy runs.
 
@@ -225,6 +264,9 @@ __all__ = [
     "BUILD_STATUS_OFF",
     "BUILD_STATUS_RESTORE",
     "BUILD_STATUS_RUN_ONLY",
+    "DRIFT_SCOPES",
+    "DRIFT_SCOPE_APP",
+    "DRIFT_SCOPE_FILES",
     "apex_backup_path",
     "apex_build_status_log_name",
     "apex_deploy_artifact",
@@ -232,6 +274,8 @@ __all__ = [
     "apex_scan_log_name",
     "apex_terminal_status",
     "deploy_build_status",
+    "drift_scope",
     "revert_on_scan_failure",
     "verify_deploy_scan",
+    "verify_readback",
 ]

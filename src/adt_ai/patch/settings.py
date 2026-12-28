@@ -109,10 +109,16 @@ from adt_ai.patch.deploy_settings import (
     deploy_build_status as deploy_build_status,
 )
 from adt_ai.patch.deploy_settings import (
+    drift_scope as drift_scope,
+)
+from adt_ai.patch.deploy_settings import (
     revert_on_scan_failure as revert_on_scan_failure,
 )
 from adt_ai.patch.deploy_settings import (
     verify_deploy_scan as verify_deploy_scan,
+)
+from adt_ai.patch.deploy_settings import (
+    verify_readback as verify_readback,
 )
 from adt_ai.shared.safe_paths import simple_relative_path
 
@@ -147,7 +153,9 @@ DEFAULTS: dict[str, Any] = {
     "repo_encoding": "",
     "deploy_verify_scan": True,
     "deploy_revert_on_scan_failure": True,
+    "deploy_verify_readback": False,
     "deploy_build_status": "restore",
+    "deploy_drift_scope": "files",
     "today_deploy": "%Y%m%d-%H%M%S",
     "today_patch": "%y%m%d",
 }

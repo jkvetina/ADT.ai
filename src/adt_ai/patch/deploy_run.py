@@ -25,6 +25,7 @@ from adt_ai.patch.apex_backup import ApexBackup, back_up_targets, revert_failed_
 from adt_ai.patch.apex_deploy import ApexImportItem, prepare_apex_imports, run_apex_imports
 from adt_ai.patch.apex_import import ApexTarget
 from adt_ai.patch.apex_lock import build_status_lock, release_targets
+from adt_ai.patch.apex_readback import Readback
 from adt_ai.patch.apex_release import deploy_release_drifts
 from adt_ai.patch.apex_scan import scanned_app_ids
 from adt_ai.patch.apex_validate import ApexlangValidation
@@ -39,7 +40,13 @@ from adt_ai.patch.deploy import (
     _write_deployment_log,
     reset_deployment_spool,
 )
-from adt_ai.patch.deploy_post import EarlyRelease, HeldLastRow, scan_labels, verify_streamed
+from adt_ai.patch.deploy_post import (
+    EarlyRelease,
+    HeldLastRow,
+    gateway_for_app,
+    scan_labels,
+    verify_streamed,
+)
 from adt_ai.patch.deploy_progress import (
     _countable_references,
     _deploy_progress_reader,
@@ -167,6 +174,7 @@ def run_deployment(
             signature_gateway_factory = signature_gateway_factory,
             validation = validation,
             account = apex_account, patch_name = folder.path.name, page_locks = page_locks,
+            file_rows = getattr(reporter, "file_rows", None),  # ADT #1138
         )
         for imported in apex_items:
             if imported.schema not in gateways:
@@ -183,6 +191,10 @@ def run_deployment(
             # What the imports are about to unlock, warned before they run (#1056).
             if page_locks and (warn := getattr(reporter, "page_locks", None)) is not None:
                 warn(page_locks)
+            # A drift no imported file carries, which therefore deploys (#1138).
+            passed = [item for item in apex_items if item.drift_judged]
+            if passed and (warn := getattr(reporter, "drifts_passed", None)) is not None:
+                warn(passed)
             # Trees older than this target's APEX (#1064); the import succeeds anyway.
             if drifts := deploy_release_drifts(reporter, apex_items, apex_version, gateways):
                 reporter.apex_releases(drifts)
@@ -312,20 +324,25 @@ def run_deployment(
         # still the way back if the waived findings turn out to matter. Its
         # build-status lock is released last, after any revert has imported.
         apex_reverts: list[Any] = []
+        # ADT #1139: each in-place import read back once its lock is released.
+        readback = Readback(apex_items, workspace.root, config, target,
+                            gateway_for_app(results, gateways), results, apex_reverts, apex_account)
 
         def revert(report: Any) -> list[str]:
             if apex_backups and not continue_on_error:
                 apex_reverts.extend(revert_failed_scans(
-                    [report], apex_backups, _gateway_for_app(results, gateways),
+                    [report], apex_backups, gateway_for_app(results, gateways),
                     root=workspace.root, log_folder=log_folder, config=config, moment=moment,
                 ))
             releases([report.app_id])
+            if not report.failed:
+                readback.after_release(report.app_id)
             return releases.note(report)
 
         apex_scans = (
             verify_streamed(
                 landed,
-                _gateway_for_app(results, gateways),
+                gateway_for_app(results, gateways),
                 rows         = getattr(reporter, "scan_rows", None),
                 labels       = scan_labels(workspace.root, landed, apex_items),
                 root         = workspace.root,
@@ -338,6 +355,7 @@ def run_deployment(
             if settings.verify_deploy_scan(config)
             else []
         )
+        readback.remaining(getattr(reporter, "scan_rows", None))
         # **`-continue` waives the verdict** (`#749`), computed once so the console
         # and the status cannot disagree about whether a waiver happened.
         scan_waived = continue_on_error and any(report.failed for report in apex_scans)
@@ -355,6 +373,7 @@ def run_deployment(
             "ERROR"
             if any(result.status == "ERROR" for result in results)
             or (not continue_on_error and any(report.failed for report in apex_scans))
+            or readback.differs
             else "SUCCESS"
         )
         return DeploymentRunResult(
@@ -374,6 +393,7 @@ def run_deployment(
             apex_backups    = apex_backups,
             apex_locks      = releases.ledger(),
             scan_waived     = scan_waived,
+            apex_readbacks  = readback.reports,
         )
 
 
@@ -455,28 +475,6 @@ def _run_install_script(
         ),
         seconds = seconds,
     )
-
-
-def _gateway_for_app(
-    results: list[DeploymentResult],
-    gateways: dict[str, Any],
-) -> Callable[[int], Any]:
-    """The already-open connection to scan each application on.
-
-    The schema that deployed it, resolved out of the gateways the run opened at
-    the top rather than through the factory: `test_runner_deploy` pins that a
-    deploy connects once per schema and then stops connecting, and a
-    verification step is not a reason to open a second one. The first result row
-    wins if two ever name the same application, and an application whose schema
-    somehow has no gateway falls back to the only one the run used.
-    """
-    owners = {
-        app_id: result.schema
-        for result in reversed(results)
-        if (app_id := result.app_id) is not None
-    }
-    fallback = next(iter(gateways.values()), None)
-    return lambda app_id: gateways.get(owners.get(app_id, ""), fallback)
 
 
 __all__ = ["run_deployment"]

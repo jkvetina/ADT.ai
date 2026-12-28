@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from adt_ai.export_db.normalizer_clauses import owner_qualifier_stripper
@@ -142,9 +142,9 @@ def normalize_ddl(
     )
     normalizer = registry.get(object_type)
     if normalizer is not None and context.object_type in RAW_NORMALIZER_OBJECT_TYPES:
-        lines = _rstrip_outside_strings(lines)
+        lines = rstrip_outside_strings(lines)
         lines = normalizer(lines, context)
-        return "\n".join(_rstrip_outside_strings(lines)) + "\n"
+        return "\n".join(rstrip_outside_strings(lines)) + "\n"
 
     lines = _normalize_common(lines, context, terminate=False)
     if normalizer is not None:
@@ -155,7 +155,7 @@ def normalize_ddl(
             context,
             terminate=_uses_slash_terminator(context.object_type),
         )
-    return "\n".join(_rstrip_outside_strings(lines)) + "\n"
+    return "\n".join(rstrip_outside_strings(lines)) + "\n"
 
 def _normalize_common(
     lines: list[str],
@@ -177,12 +177,14 @@ def _normalize_common(
     payload = lower_simple_quoted_identifiers("\n".join(lines))
     if not context.keep_owner:
         # The name ends where an identifier character does not follow it: `\b`
-        # never matches after a trailing `$` or `#` (ADT #923).
+        # never matches after a trailing `$` or `#` (ADT #923). A name that kept
+        # its quotes is matched inside them, or its owner stays (`#1135`).
+        own_name = re.escape(context.quoted_name or context.object_name.lower())
         payload = _replace_outside_sql_strings(
             payload,
             lambda chunk: re.sub(
                 rf"\b(?P<owner>[A-Za-z0-9_$#]+)\."
-                rf"(?={re.escape(context.object_name.lower())}(?![A-Za-z0-9_$#]))",
+                rf"(?={own_name}(?![A-Za-z0-9_$#]))",
                 owner_qualifier_stripper(context.object_owner),
                 chunk,
             ),
@@ -193,7 +195,7 @@ def _normalize_common(
     # REPLACE FORCE VIEW` header for the pattern to match. Removing it leaves
     # `object_normalizers/view_columns.py` as the one reader, which is what lets
     # `keep_view_column_names` be honoured in one place rather than three.
-    lines = _rstrip_outside_strings(_split_lines(payload.rstrip()))
+    lines = rstrip_outside_strings(_split_lines(payload.rstrip()))
     if lines:
         lines[0] = _strip_definition_noise(lines[0])
     lines = _split_spec_from_body(lines, context)
@@ -221,7 +223,7 @@ def _normalize_definition_line_only(
     if not lines:
         return lines
 
-    normalized = _rstrip_outside_strings(lines)
+    normalized = rstrip_outside_strings(lines)
     normalized[0] = _normalize_definition_line(normalized[0], context)
     return normalized
 
@@ -406,13 +408,19 @@ def _split_lines(payload: str) -> list[str]:
         lines.pop()
     return lines
 
-def _rstrip_outside_strings(lines: list[str]) -> list[str]:
+def rstrip_outside_strings(lines: Sequence[str]) -> list[str]:
     """Trailing blanks off every line, except one that ends inside a string literal.
 
     A line that itself holds a break is split first, so the line count and the
     break count agree: a table column whose DEFAULT literal spans two lines is
     one element on the way in and two lines on the way out. No lines stay no
     lines, which is what every normalizer's empty-payload guard tests.
+
+    A line that ends inside a quoted identifier is kept the same way, and reading
+    those as opaque is also what stops the apostrophe in `"IT'S"` opening a
+    literal that swallows the code after it. `recompile -trailing` strips through
+    this function too, so the stored source and the exported file are cut by one
+    rule (ADT #1132).
     """
     if not lines:
         return []
@@ -420,8 +428,8 @@ def _rstrip_outside_strings(lines: list[str]) -> list[str]:
     lines = text.split("\n")
     breaks = [index for index, char in enumerate(text) if char == "\n"]
     inside: set[int] = set()
-    for kind, start, end in sql_spans(text):
-        if kind == "string":
+    for kind, start, end in sql_spans(text, identifiers=True):
+        if kind in ("string", "quoted"):
             inside.update(range(bisect.bisect_left(breaks, start), bisect.bisect_left(breaks, end)))
     return [line if index in inside else line.rstrip() for index, line in enumerate(lines)]
 
@@ -431,12 +439,16 @@ def _drop_create_wrap(lines: list[str], drop_statement: str, slash: bool = True)
     Objects that cannot be replaced in place (types, materialized views and
     their logs) are dropped first inside an autonomous block that swallows
     errors, then recreated.
+
+    The statement sits inside a PL/SQL string literal, so an apostrophe in a
+    quoted name is doubled there (`#1135`).
     """
+    literal = drop_statement.replace("'", "''")
     return [
         "BEGIN",
-        f"    DBMS_UTILITY.EXEC_DDL_STATEMENT('{drop_statement}');",
+        f"    DBMS_UTILITY.EXEC_DDL_STATEMENT('{literal}');",
         "    DBMS_OUTPUT.PUT_LINE('--');",
-        f"    DBMS_OUTPUT.PUT_LINE('-- {drop_statement}, DONE');",
+        f"    DBMS_OUTPUT.PUT_LINE('-- {literal}, DONE');",
         "    DBMS_OUTPUT.PUT_LINE('--');",
         "EXCEPTION",
         "WHEN OTHERS THEN",

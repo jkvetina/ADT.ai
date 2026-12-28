@@ -48,7 +48,7 @@ def normalize_assertion(
     kept = _trim_trailing_blank_lines(kept)
     return _drop_create_wrap(
         kept,
-        f"DROP ASSERTION {qualified(context.object_name.upper(), context)}",
+        f"DROP ASSERTION {qualified(context.drop_name, context)}",
         slash = _SLASH_AFTER_CREATE,
     )
 

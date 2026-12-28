@@ -14,9 +14,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from adt_ai.export_db.normalizers import rstrip_outside_strings
 from adt_ai.shared.object_types import PLSQL_OBJECT_TYPES
 from adt_ai.shared.queries.scan_helpers import not_a_scan_helper
-from adt_ai.shared.sql_identifiers import safe_identifier, safe_identifiers
+from adt_ai.shared.sql_identifiers import sql_name
 
 # Object types -trailing rebuilds from user_source. Identical to
 # PLSQL_OBJECT_TYPES, listed through it so the two can never drift. Views are not
@@ -128,23 +129,30 @@ def build_trailing_source_ddl(lines: Sequence[str]) -> str | None:
     """Rebuild one object's DDL from ``user_source`` with trailing whitespace stripped.
 
     ``user_source`` stores each line with its terminator, so a line reads
-    ``"  x := 1;   \\n"``. Strip each line the same way export_db does
-    (``rstrip()``) and rejoin with ``\\n``, that is exactly what makes the stored
-    source match the exported file and kills the diff noise.
+    ``"  x := 1;   \\n"``. Strip each line through the function export_db strips
+    with and rejoin with ``\\n``, that is exactly what makes the stored source
+    match the exported file and kills the diff noise.
 
-    Returns ``None`` when no line carries trailing whitespace. That is the
-    load-bearing guarantee: the caller must then leave the object completely
-    untouched, no CREATE OR REPLACE, no LAST_DDL_TIME churn, no dependent
-    invalidation, even though the detection query offered it up.
+    A line that ends inside a string literal keeps every byte it has (ADT #1132).
+    Those blanks are part of the value the code returns, so stripping them is a
+    change to what the unit does, which is the one thing this pass never makes.
+
+    Returns ``None`` when no line carries trailing whitespace the sweep may take.
+    That is the load-bearing guarantee: the caller must then leave the object
+    completely untouched, no CREATE OR REPLACE, no LAST_DDL_TIME churn, no
+    dependent invalidation, even though the detection query offered it up. The
+    query counts line ends in SQL and cannot see a literal, so a unit whose only
+    trailing blanks sit inside one is offered up on every run and lands here.
     """
-    cleaned = [line.rstrip() for line in lines]
-    # The same lines with only their terminator (\n) removed. A trailing \r is *not*
-    # part of the terminator here, export_db strips it too, so a CRLF-stored line
-    # counts as needing the fix. If stripping changed nothing these are identical and
-    # the object is clean.
-    if cleaned == [line.rstrip("\n") for line in lines]:
+    # The stored lines with only their terminator (\n) removed. A trailing \r is
+    # *not* part of the terminator here, export_db strips it too, so a CRLF-stored
+    # line counts as needing the fix. If stripping changed nothing the two texts
+    # are identical and the object is clean.
+    stored = "\n".join(line.rstrip("\n") for line in lines)
+    cleaned = "\n".join(rstrip_outside_strings(stored.split("\n")))
+    if cleaned == stored:
         return None
-    return "CREATE OR REPLACE " + "\n".join(cleaned)
+    return "CREATE OR REPLACE " + cleaned
 
 
 # Views in scope, with their stored defining text (#122).
@@ -248,6 +256,51 @@ ORDER BY c.column_id
 """.strip()
 
 
+# The INSTEAD OF triggers on one view, read immediately before that view is
+# replaced (ADT #1133). CREATE OR REPLACE VIEW drops every one of them, so the
+# sweep has to know them first: each is re-created from its stored source after
+# the replace and switched off again when it was DISABLED.
+#
+# all_triggers, not user_triggers: a trigger another schema owns on this view is
+# dropped by the replace just the same, and the sweep can neither read its
+# source nor create it as its owner. IS_OWN is what tells the two apart, and a
+# view carrying a foreign trigger is left as it is.
+VIEW_TRIGGERS_QUERY = """
+SELECT
+    t.owner                 AS owner,
+    t.trigger_name          AS trigger_name,
+    t.status                AS status,
+    CASE WHEN t.owner = USER THEN 'Y' ELSE 'N' END AS is_own
+FROM all_triggers t
+WHERE 1 = 1
+    AND t.table_owner       = USER
+    AND t.table_name        = :object_name
+    AND t.base_object_type  = 'VIEW'
+ORDER BY t.owner, t.trigger_name
+""".strip()
+
+
+def build_restore_trigger_ddl(lines: Sequence[str]) -> str:
+    """One trigger's DDL from ``user_source``, byte for byte as it was stored.
+
+    This puts back a trigger the view's replace dropped, so nothing is stripped
+    and nothing is rejoined: the lines carry their own terminators. A trigger
+    that needs its trailing whitespace stripped is a sweep candidate of its own.
+    """
+    return "CREATE OR REPLACE " + "".join(lines)
+
+
+def _plain_name(value: str, *, role: str) -> str:
+    """A dictionary name Oracle reads back bare, or ``ValueError`` (ADT #1154).
+
+    `safe_identifier` upper-cases before it matches, so `App_V` passed it and the
+    rebuild replaced APP_V, and a column `Id` came back as ID.
+    """
+    if sql_name(value, role=role) != value:
+        raise ValueError(f"unsafe SQL {role}: {value!r}")
+    return value
+
+
 def build_trailing_view_ddl(
     view_name: str,
     columns: Sequence[str],
@@ -261,29 +314,35 @@ def build_trailing_view_ddl(
     that is already invalid for an unrelated reason must come back exactly as
     invalid, not fail the sweep.
 
-    Returns ``None`` when no line carries trailing whitespace, which is the same
-    load-bearing guarantee the package path makes: the caller then leaves the view
-    completely untouched, so an unchanged view never churns LAST_DDL_TIME or
-    invalidates its dependents.
+    Returns ``None`` when no line carries trailing whitespace the sweep may take,
+    which is the same load-bearing guarantee the package path makes: the caller
+    then leaves the view completely untouched, so an unchanged view never churns
+    LAST_DDL_TIME or invalidates its dependents. A line ending inside a string
+    literal or a quoted identifier is never one of them (ADT #1132).
 
     Raises ``ValueError`` when the view or a column is not a plain unquoted
     identifier. Guessing the quoting could silently rename a column, so the runner
     reports it as a failed object instead.
     """
     lines = text.split("\n")
-    cleaned = [line.rstrip() for line in lines]
+    cleaned = rstrip_outside_strings(lines)
     if cleaned == lines:
         return None
-    safe_identifier(view_name, role="object name")
-    safe_identifiers(columns, role="view column name")
-    column_list = ", ".join(columns)
+    _plain_name(view_name, role="object name")
+    column_list = ", ".join(_plain_name(column, role="view column name") for column in columns)
     body = "\n".join(cleaned)
     return f"CREATE OR REPLACE FORCE VIEW {view_name} ({column_list}) AS\n{body}"
 
 
 def count_trailing_view_lines(text: str) -> int:
-    """How many of a view's stored lines carry trailing whitespace."""
-    return sum(1 for line in text.split("\n") if line != line.rstrip())
+    """How many of a view's stored lines carry trailing whitespace the sweep takes.
+
+    Counted through the same stripper the rebuild uses, so a view whose only
+    trailing blanks sit inside a literal counts none and is never a candidate.
+    """
+    lines = text.split("\n")
+    cleaned = rstrip_outside_strings(lines)
+    return sum(1 for stored, stripped in zip(lines, cleaned, strict=True) if stored != stripped)
 
 
 def build_disable_trigger_statement(object_name: str) -> str:
@@ -291,7 +350,8 @@ def build_disable_trigger_statement(object_name: str) -> str:
 
     CREATE OR REPLACE TRIGGER silently re-enables a disabled trigger, so a
     -trailing sweep has to put the state back or it quietly arms triggers somebody
-    switched off on purpose.
+    switched off on purpose. The name is quoted in its dictionary case when Oracle
+    would not read it back bare (ADT #1154): `App_Ioi` unquoted names APP_IOI, so
+    the trigger stayed armed, or an ordinary one was switched off in its place.
     """
-    safe_identifier(object_name, role="object name")
-    return f"ALTER TRIGGER {object_name} DISABLE"
+    return f"ALTER TRIGGER {sql_name(object_name, role='object name')} DISABLE"

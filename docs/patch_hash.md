@@ -222,3 +222,37 @@ UPDATING BASELINE:
 Handing the patch to a DBA instead? Then nothing here runs, and the baseline is yours to advance: run `-baseline` once the patch is known to be in.
 
 Do it before doing further work, because a full snapshot records the tree as it stands, so edits made in between would be recorded as deployed and drop out of the next patch.
+
+<br>
+
+## The baseline knows its database
+
+An environment's name does not change when its database does. A TEST refreshed from PROD is still TEST, and its baseline still describes the TEST that was overwritten, so the next `-create -hash` compares against content the database no longer holds.
+
+So the header also records which database the baseline describes: the PDB's DBID and name, and each schema's creation time.
+
+```text
+# baseline DEV 2026-12-09 14:20 (61 files) deployed
+# database 927120869 FREEPDB262
+# schema SANDBOX 2026-08-30 06:07:11
+```
+
+Both are read with no grant, from `USERENV` and `all_users`. The DBID changes when a PDB is cloned or duplicated, and a schema's creation time changes when the schema is dropped and imported again; neither alone catches both.
+
+- **It is written by the first write that holds a connection**: a hash deploy's advance, and `export_db -baseline`.
+- **`patch -baseline` records none**, since it needs no database, so the next connected write adopts one.
+- **A baseline with no identity**, which is every baseline written before this, is accepted and gains one. It never warns.
+
+A hash-built deploy compares the database it connected to with the one the target's baseline records, and says so before anything is written:
+
+```text
+WARNING - BASELINE RECORDED ON ANOTHER DATABASE:
+------------------------------------------------
+  BASELINE  | FREEPDB262LANE (DBID 3959306637)
+  TARGET    | FREEPDB262 (DBID 927120869)
+
+  1) let this deploy finish
+  2) run: adtai export_db -env DEV -baseline
+```
+
+When the DBID is the same and a schema was created again, both rows name that schema's creation time as well. The patch still deploys. The baseline keeps the database it named, so the warning repeats on later hash deploys until the baseline is recorded again, by `export_db -baseline` reading the target or by `patch -baseline`.

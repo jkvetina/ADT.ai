@@ -28,6 +28,17 @@ lets a drift check read the RIGHT live value instead of the target's.
 
 Version 7 (ADT #1062) drops every `applications` column the schema above no
 longer declares, which is that ref.
+
+Version 8 (ADT #1138) adds `tree_files`, one hash per APEXlang file the last
+export wrote (or a deploy's readback confirmed), so `patch -deploy -app` can
+judge a drift per imported file rather than by the whole application's
+checksum. A table of its own because a row is about a file, not an application.
+
+Version 9 (ADT #1147) adds `deployed_files`, what this checkout imported onto an
+application's own id, as whom and when, so a drift refusal can tell the
+developer's own earlier deploy from a colleague's change: APEX records a deploy
+by its developer and never by its files. Keyed by the deploy too, because each
+one's time is what recognises its row in APEX's log.
 """
 
 from __future__ import annotations
@@ -71,7 +82,22 @@ CREATE TABLE IF NOT EXISTS timers (
     seconds REAL,
     PRIMARY KEY (app_id, action)
 );
-""" + WATERMARKS_DDL
+""" + WATERMARKS_DDL + """
+CREATE TABLE IF NOT EXISTS tree_files (
+    app_id INTEGER NOT NULL,
+    path   TEXT    NOT NULL,
+    hash   TEXT    NOT NULL,
+    PRIMARY KEY (app_id, path)
+);
+CREATE TABLE IF NOT EXISTS deployed_files (
+    app_id      INTEGER NOT NULL,
+    path        TEXT    NOT NULL,
+    deployed_at TEXT    NOT NULL,
+    deployed_by TEXT    NOT NULL,
+    hash        TEXT    NOT NULL,
+    PRIMARY KEY (app_id, path, deployed_at)
+);
+"""
 
 # Version 1 to 2, one transaction. A watermark row whose `app_id` was never a
 # number described no application and is left behind; a `_meta` row with no
@@ -154,6 +180,32 @@ APEX_MERGE_BASE_UPSERT = (
     "ON CONFLICT(app_id) DO UPDATE SET base_commit = excluded.base_commit"
 )
 
+APEX_TREE_FILES_QUERY = "SELECT path, hash FROM tree_files WHERE app_id = ? ORDER BY path"
+
+APEX_TREE_FILES_CLEAR = "DELETE FROM tree_files WHERE app_id = ?"
+
+APEX_TREE_FILE_UPSERT = (
+    "INSERT INTO tree_files (app_id, path, hash) VALUES (?, ?, ?) "
+    "ON CONFLICT(app_id, path) DO UPDATE SET hash = excluded.hash"
+)
+
+APEX_DEPLOYED_FILES_QUERY = (
+    "SELECT path, hash, deployed_by, deployed_at FROM deployed_files "
+    "WHERE app_id = ? AND deployed_at >= ? ORDER BY deployed_at, path"
+)
+
+# What an export has since taken in: the drift it would explain is gone.
+APEX_DEPLOYED_FILES_PRUNE = (
+    "DELETE FROM deployed_files WHERE app_id = ? "
+    "AND deployed_at < (SELECT checksum_at FROM applications WHERE app_id = ?)"
+)
+
+APEX_DEPLOYED_FILE_UPSERT = (
+    "INSERT INTO deployed_files (app_id, path, hash, deployed_by, deployed_at) "
+    "VALUES (?, ?, ?, ?, ?) ON CONFLICT(app_id, path, deployed_at) DO UPDATE SET "
+    "hash = excluded.hash, deployed_by = excluded.deployed_by"
+)
+
 APEX_DEVELOPERS_QUERY = (
     "SELECT workspace, user_name, user_mail FROM developers ORDER BY workspace, user_name"
 )
@@ -189,6 +241,9 @@ __all__ = [
     "APEX_APPLICATIONS_QUERY",
     "APEX_APPLICATION_QUERY",
     "APEX_CHECKSUM_UPSERT",
+    "APEX_DEPLOYED_FILES_PRUNE",
+    "APEX_DEPLOYED_FILES_QUERY",
+    "APEX_DEPLOYED_FILE_UPSERT",
     "APEX_DEVELOPERS_QUERY",
     "APEX_DEVELOPER_UPSERT",
     "APEX_MERGE_BASE_UPSERT",
@@ -196,6 +251,9 @@ __all__ = [
     "APEX_STORE_LIFT_2",
     "APEX_STORE_SCHEMA",
     "APEX_TIMERS_QUERY",
+    "APEX_TREE_FILES_CLEAR",
+    "APEX_TREE_FILES_QUERY",
+    "APEX_TREE_FILE_UPSERT",
     "APEX_TIMER_UPSERT",
     "APEX_WATERMARKS_QUERY",
     "APEX_WATERMARK_QUERY",

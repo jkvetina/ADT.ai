@@ -4,7 +4,7 @@
 
 `validate` runs the APEXlang compiler over an exported `apexlang/` folder and reports what it finds, with a non-zero exit code when anything is wrong. It closes the loop that [`export_apex -apexlang`](export_apex.md) opens: export the `.apx` source, edit it by hand or with an agent, validate, fix, and import only on a clean run.
 
-**Checking the files never connects.** The compiler ships inside SQLcl and answers on a bare `sql -S /nolog` session, so it needs no environment, no schema and no credentials, and it works in CI and from any checkout. The only requirement is a SQLcl new enough to carry the compiler, 26.1 or later.
+**Checking the files never connects.** The compiler ships inside SQLcl and answers on a bare `sql -S /nolog` session, so it needs no environment, no schema and no credentials, and it works in CI and from any checkout. The only requirement is a SQLcl new enough for the release each tree was exported on, which [`doctor`](doctor.md#apexlang-sqlcl-floor) checks.
 
 `-scan` is the one mode that connects. It asks a running application which of its components no longer compile, and writes nothing ([Scanning a live application](#scanning-a-live-application)).
 
@@ -117,7 +117,7 @@ Both are chrome rather than a result, so nothing suppresses them: a refusal that
 
 **Warnings do not fail the run.** The compiler's own verdict is still success, but they are never hidden. This matters most for `FILE_IGNORED`, which means the compiler did not check that file at all, and a bare `OK` there would be a pass over work that never happened.
 
-An agent passes `-json` and reads the same verdict as data: the exit code is unchanged, each compiler record is a diagnostic with its file, line and column, and a refusal arrives under `errors`. The shape is on json.md.
+An agent passes `-json` and reads the same verdict as data: the exit code is unchanged, each compiler record is a diagnostic with its file, line and column, and a refusal arrives under `errors`. The shape is on [json.md](json.md).
 
 <br>
 
@@ -257,15 +257,15 @@ The run connects through the application's owner as `config/internal/apex.db` re
 
 `-codescan` runs SQLcl's `codescan` over the trees `codescan_paths` names, one row per tree, holds each tree to the baseline its last clean run recorded in `config/internal/codescan.db`, and fails on what is new. It needs SQLcl 26.3 or newer, and `codescan_ignore` needs SQLcl 26.3.1 or newer.
 
-The screen, the baseline, `codescan_fail_on`, suppressing a finding with `codescan_ignore`, the `codescan_rules` profile and the one-line CI chain are on [validate_codescan.md](validate_codescan.md).
+The screen, the baseline, `codescan_fail_on`, suppressing a finding with `codescan_ignore`, the known false positives, the `codescan_rules` profile and the one-line CI chain are on [validate_codescan.md](validate_codescan.md).
 
 <br>
 
 ## Notes
 
-- The compiler validates against metadata from the APEX version that exported the application, so a result is only as meaningful as the SQLcl build running it. An old SQLcl against a 26.1 export is not a trustworthy pass.
+- The compiler validates against metadata from the APEX version that exported the application, so a result is only as meaningful as the SQLcl build running it. SQLcl refuses an application from a newer release than it knows, and `doctor` says which SQLcl a project needs ([doctor.md](doctor.md#apexlang-sqlcl-floor)).
 - One SQLcl session per folder. Batching several calls into one session is measurably cheaper, since JVM startup dominates the few seconds a run costs, but a batch is a single blocking call and could not stream a per-folder row, so the per-folder call wins.
-- Importing the tree back is `patch -deploy -app`, which reads exactly this tree and lands it on a sandbox id first, on [patch_import.md](patch_import.md). It and `patch -create` run this compile first and refuse a tree that fails it. The loop from export to promotion is on apex_round_trip.md.
+- Importing the tree back is `patch -deploy -app`, which reads exactly this tree and lands it on a sandbox id first, on [patch_import.md](patch_import.md). It and `patch -create` run this compile first and refuse a tree that fails it. The loop from export to promotion is on [apex_round_trip.md](apex_round_trip.md).
 
 <br>
 

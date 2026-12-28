@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import time
+from functools import partial
 
 from adt_ai.cli import json_findings_database
 from adt_ai.cli.commands_export_apex import ApexRun, run_apex_export, run_apex_reveal
@@ -36,6 +37,7 @@ from adt_ai.cli.export_db_baseline import (
     measured_hashes,
     measured_tables,
     narrowing_flags,
+    read_measured_identity,
     refusal,
     write_measured_baseline,
 )
@@ -167,9 +169,16 @@ def _run_export_db(args: argparse.Namespace, gateway_factory: GatewayFactory | N
     # Schemas worked through to the end, refused objects included (`#917`).
     completed: list[str] = []
 
+    # The database a measured run read, for the baseline's header (ADT #1142).
+    identities: list[object] = []
+
     def run_one(schema: str) -> int:
         _print_connection_block(
-            cached_gateway_factory(schema), schema_connections[schema], debug=args.debug
+            cached_gateway_factory(schema), schema_connections[schema], debug=args.debug,
+            before_versions = (
+                partial(read_measured_identity, identities, cached_gateway_factory, schema)
+                if measuring else None
+            ),
         )
         failed: ExportObjectsFailedError | None = None
         try:
@@ -237,6 +246,7 @@ def _run_export_db(args: argparse.Namespace, gateway_factory: GatewayFactory | N
             root, config, environment, schemas, measured,
             override = args.baseline,
             tables   = measured_bodies,
+            identities = identities,
         )
     return exit_code
 

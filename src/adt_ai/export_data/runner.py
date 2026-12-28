@@ -30,6 +30,16 @@ from adt_ai.export_data.sidecars import (  # noqa: F401  (re-exported for existi
     _sidecar_payload,
     _sidecar_row_key,
     _write_sidecar_values,
+    sidecar_column_parts,
+    sidecar_row_keys,
+)
+from adt_ai.export_data.table_keys import (  # noqa: F401  (re-exported, `#1134`)
+    _exported_columns,
+    _has_primary_key,
+    _ignored_columns,
+    _key_columns,
+    _primary_key_columns,
+    plan_sidecar_names,
 )
 from adt_ai.export_data.where_filter import (  # noqa: F401  (re-exported, `#1099`)
     _table_config,
@@ -145,16 +155,19 @@ class ExportDataRunner:
         )
         if preflight_only:
             return []
-        for schema in request.schemas:
-            _migrate_merge_scripts(
-                _data_folder(request.root, request.config, schema), request.config
-            )
         if request.reporter:
             request.reporter.start_export(len(export_items))
         filtered: list[tuple[str, int]] = []
-        for discovery, table in export_items:
+        if not export_items:
+            self._prepare(request, export_items)
+        for index in range(len(export_items)):
             if request.reporter:
-                request.reporter.export_table(table)
+                request.reporter.export_table(export_items[index][1])
+            if not index:
+                # After the first progress row, which has to be on screen before
+                # any column is read, and before the first file (`#1134`).
+                self._prepare(request, export_items)
+            discovery, table = export_items[index]
             path, row_count, left_out = self._write_table(
                 request, discovery, table, group_rules_by_schema[table.schema]
             )
@@ -169,6 +182,29 @@ class ExportDataRunner:
                 request.reporter.vpd_policies(all(exempt.values()), filtered)
         return written
 
+    def _prepare(
+        self,
+        request: ExportDataRequest,
+        export_items: list[tuple[DataDiscovery, DataTable]],
+    ) -> None:
+        """Settle every LOB file name, then migrate the old MERGE names: nothing is written first.
+
+        A collision no name resolves refuses the run with the last export intact
+        (`#1134`). Only a table with a LOB column and a key is read for it, and
+        only its key columns. `export_items` gets each table's columns in place.
+        """
+        export_items[:] = [
+            (discovery, _with_columns(discovery, table)) for discovery, table in export_items
+        ]
+        for discovery, table in export_items:
+            plan_sidecar_names(
+                discovery, table, _selected_columns(request, table), request.config, request.backup
+            )
+        for schema in request.schemas:
+            _migrate_merge_scripts(
+                _data_folder(request.root, request.config, schema), request.config
+            )
+
     def _write_table(
         self,
         request: ExportDataRequest,
@@ -176,16 +212,8 @@ class ExportDataRunner:
         table: DataTable,
         group_rules: GroupRules | None = None,
     ) -> tuple[Path, int, int]:
-        table = (
-            table
-            if table.columns
-            else DataTable(
-                schema  = table.schema,
-                name    = table.name,
-                columns = discovery.columns(table.name),
-            )
-        )
-        columns = table.columns if request.backup else _exported_columns(table, request.config)
+        table = _with_columns(discovery, table)
+        columns = _selected_columns(request, table)
         csv_columns = [
             column.name
             for column in columns
@@ -206,6 +234,12 @@ class ExportDataRunner:
             request.config, table.name, csv_columns
         )
         rows = discovery.rows(table.name, query_columns, where_filter, order_by, column_types)
+        sidecar_key_columns = _key_columns(table, query_columns)
+        # Settled for every row before this table's first file (`#1134`).
+        column_parts = sidecar_column_parts(table.name, sidecar_columns)
+        row_keys = (
+            sidecar_row_keys(table.name, rows, sidecar_key_columns) if sidecar_columns else []
+        )
         path = _data_path(request.root, request.config, table.name, table.schema, group_rules)
         path.parent.mkdir(parents=True, exist_ok=True)
         row_count = 0
@@ -226,7 +260,6 @@ class ExportDataRunner:
             quoting        = csv.QUOTE_NONNUMERIC,
         )
         writer.writerow(csv_columns)
-        sidecar_key_columns = _key_columns(table, query_columns)
         sql_table_name = _sql_table_name(table.schema, table.name, request.config)
         # Folded filename -> the raw key that took it, for this table's export.
         claimed_row_keys: dict[str, str] = {}
@@ -246,6 +279,8 @@ class ExportDataRunner:
                 sql_table_name   = sql_table_name,
                 claimed_row_keys = claimed_row_keys,
                 column_types     = column_types,
+                row_key          = row_keys[row_number - 1] if row_keys else None,
+                column_parts     = column_parts,
             ))
             row_count += 1
         text_files.write_bytes(path, buffer.getvalue().encode("utf-8"))
@@ -301,6 +336,16 @@ class ExportDataRunner:
         # What the filter left out, counted only when one applied (`#1099`).
         filtered = max(0, discovery.count(table.name) - row_count) if where_filter else 0
         return path, row_count, filtered
+
+
+def _with_columns(discovery: DataDiscovery, table: DataTable) -> DataTable:
+    if table.columns:
+        return table
+    return DataTable(schema=table.schema, name=table.name, columns=discovery.columns(table.name))
+
+
+def _selected_columns(request: ExportDataRequest, table: DataTable) -> list[DataColumn]:
+    return table.columns if request.backup else _exported_columns(table, request.config)
 
 
 def _always_identity_columns(columns: list[DataColumn]) -> set[str]:
@@ -460,99 +505,6 @@ def _existing_data_names(root: Path, config: dict[str, Any], schema: str = "") -
         for _, target in _merge_migrations(data_folder, config)
     )
     return names
-
-
-def _ignored_columns(config: dict[str, Any]) -> set[str]:
-    """The configured names in upper case, to be compared with an upper-cased column name.
-
-    Oracle folds an unquoted name to upper case, so `created_by` and `CREATED_BY`
-    are one column, as they already are for `export_db`'s comment rendering
-    (ADT #1095).
-    """
-    return {
-        str(column).upper()
-        for column in config.get("ignored_columns", [])
-    }
-
-
-def _exported_columns(table: DataTable, config: dict[str, Any]) -> list[DataColumn]:
-    """`table.columns` less `ignored_columns`, with the replay key always kept (`#1094`).
-
-    `_key_columns` only picks from the columns handed to it, so an ignored
-    primary-key or UNIQUE column silently fell out of the key and the MERGE
-    joined on what was left, matching the wrong rows. The key is decided on the
-    whole table first, and a listed column that belongs to it stays exported.
-    """
-    ignored = _ignored_columns(config)
-    key = set(_key_columns(table, [column.name for column in table.columns]))
-    return [
-        column
-        for column in table.columns
-        if column.name.upper() not in ignored or column.name in key
-    ]
-
-
-def _key_columns(table: DataTable, columns: list[str]) -> list[str]:
-    """The columns a row is known by: its sidecar names, LOB UPDATE and MERGE join.
-
-    A primary key comes first, unless one of its columns is an identity column.
-    An identity value is numbered by the environment the row was inserted in, so
-    the same row is `7` on DEV and `12` on PROD, and a key built on it names its
-    files differently per environment and matches the wrong row on replay. A
-    UNIQUE key is the business key in that case and wins; an identity primary
-    key is still used when the table has nothing else (`#811`).
-
-    A UNIQUE key with a nullable column is no key at all: Oracle lets several
-    rows share NULL there, and the NULL-safe join then matched one source row
-    against every one of them (`#982`).
-    """
-    primary = [
-        name
-        for _, name, _ in sorted(
-            (column.pk, column.name, column.identity)
-            for column in table.columns
-            if column.pk is not None and column.name in columns
-        )
-    ]
-    primary_is_identity = any(
-        column.identity.strip()
-        for column in table.columns
-        if column.name in primary
-    )
-    if primary and not primary_is_identity:
-        return primary
-    unique_columns = [
-        column
-        for column in table.columns
-        if column.uq is not None and column.name in columns
-    ]
-    if any(column.nullable for column in unique_columns):
-        return primary
-    unique = sorted((column.uq, column.name) for column in unique_columns)
-    return [name for _, name in unique] or primary
-
-
-def _has_primary_key(table: DataTable, columns: list[str]) -> bool:
-    """Whether `_key_columns` answered with a primary key rather than a UNIQUE key.
-
-    A UNIQUE constraint permits NULLs and a primary key does not, which is what
-    decides whether the MERGE join has to be NULL-safe (`#670`).
-    """
-    key = _key_columns(table, columns)
-    return bool(key) and all(
-        column.pk is not None
-        for column in table.columns
-        if column.name in key
-    )
-
-
-def _primary_key_columns(columns: list[DataColumn]) -> set[str]:
-    """The exact primary key columns, which a MERGE never updates (`#811`)."""
-    return {
-        column.name
-        for column in columns
-        if column.pk is not None
-    }
 
 
 # One resolver with its own validation, lifted out of this module by `#684`

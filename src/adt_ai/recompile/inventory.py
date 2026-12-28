@@ -118,6 +118,20 @@ class TrailingView:
 
 
 @dataclass(frozen=True)
+class ViewTrigger:
+    """One INSTEAD OF trigger on a view, as it stood before the view is replaced (#1133).
+
+    ``is_own`` is False for a trigger another schema owns on this view: the
+    replace drops it all the same, and the sweep cannot put it back.
+    """
+
+    owner: str
+    trigger_name: str
+    disabled: bool
+    is_own: bool
+
+
+@dataclass(frozen=True)
 class SynonymInfo:
     synonym_name: str
     # the target object's type, taken from the received privilege (g.type); NULL
@@ -152,6 +166,7 @@ class RecompileDiscovery:
     OBJECT_SOURCE_QUERY = queries.OBJECT_SOURCE_QUERY
     VIEW_TEXT_QUERY = queries.VIEW_TEXT_QUERY
     VIEW_COLUMNS_QUERY = queries.VIEW_COLUMNS_QUERY
+    VIEW_TRIGGERS_QUERY = queries.VIEW_TRIGGERS_QUERY
     TRIGGER_STATUS_QUERY = queries.TRIGGER_STATUS_QUERY
 
     def __init__(self, gateway: QueryGateway) -> None:
@@ -489,6 +504,22 @@ class RecompileDiscovery:
             {"object_name": object_name},
         )
         return [str(row["COLUMN_NAME"]) for row in rows]
+
+    def view_triggers(self, object_name: str) -> list[ViewTrigger]:
+        """The INSTEAD OF triggers one view carries, whoever owns them (#1133)."""
+        rows = self.gateway.fetch_all(
+            self.VIEW_TRIGGERS_QUERY,
+            {"object_name": object_name},
+        )
+        return [
+            ViewTrigger(
+                owner        = str(row["OWNER"]),
+                trigger_name = str(row["TRIGGER_NAME"]),
+                disabled     = str(row.get("STATUS") or "").upper() == "DISABLED",
+                is_own       = str(row.get("IS_OWN") or "") == "Y",
+            )
+            for row in rows
+        ]
 
     def object_source(self, object_type: str, object_name: str) -> list[str]:
         """One object's stored source lines, in order, terminators included."""

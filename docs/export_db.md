@@ -101,6 +101,7 @@ TIMER: 1s
 - **Each grantee gets its own `GRANT` line.** Two grantees of one object are never folded into one statement, because replaying `GRANT DELETE, SELECT ON orders TO app_user, reporting;` would hand `reporting` a `DELETE` it never held.
 - **A materialized view brings its own indexes and none of Oracle's.** An index you created on a materialized view is an ordinary object: it is exported into `indexes/`, and a patch installs it after the view, because `mviews` comes before `indexes` in `patch_map`. What never reaches the repository is what Oracle built to make the view work, the container table under the view's own name, the `MLOG$_<master>` log table, and the `I_SNAP$` / `I_MLOG$` indexes behind them, since a file recreating any of those either duplicates the view definition or conflicts with it. Nothing but the name separates a snapshot index from yours in the dictionary, so the exclusion is by name and never by what the index sits on.
 - **A materialized view and its log end on their semicolon, with no `/` after it.** Both are plain SQL and neither can be created twice, so the `;` runs the statement and a `/` under it would submit the same statement again, which fails the deploy on `ORA-12006` / `ORA-12000`. A view or synonym still carries the `/`, harmlessly, because `CREATE OR REPLACE` is idempotent, and a type still needs it because its body is PL/SQL.
+- **A file that drops before it creates names one object on both lines.** A materialized view, its log, an assertion, a domain and a type are dropped under the uppercase name. A name that needs its quotes, such as `"Sales_Mv"`, is dropped under those quotes, so a replay never reaches an uppercase `SALES_MV` beside it.
 - **An interval-partitioned table keeps its seed partition, bound and all.** The file carries the interval and the first partition, `PARTITION p00 VALUES LESS THAN (TO_DATE(...))`, and none of the partitions Oracle added as rows arrived, since the seed grows those again on its own. Every other partitioning scheme is kept as written.
 - **A column comment names its column the way the `CREATE` line does.** `id` stays bare and lowercase, while a mixed-case `"createdAt"`, a reserved `"ORDER"` and a spaced `"Order Id"` keep their quotes in `COMMENT ON COLUMN` too, so the comment lands on the column it was written for.
 - **Rename a file and the export keeps your spelling, inside the file as well as on it.** Files are written lowercase by default. Rename `app_users.sql` to `App_Users.sql`, `APP_USERS.sql`, or anything else, and every later run writes to that same file and spells the object's own name the way the file does, on the `CREATE` line and on the `COMMENT ON` lines under it. Nothing else moves: column names, the body of the object, and every reference to another object keep the casing the database gave them, and an unquoted Oracle identifier is case-insensitive, so this changes how the file reads and never what it deploys.
@@ -233,7 +234,7 @@ The schema block needs `user_schema_privs`, which is 23ai. On an older database 
 
 ## VPD policies and application contexts
 
-A row-level security policy is written to `vpd_policies/<table>.sql` and an application context the schema's package owns to `contexts/<context>.sql`, both read on every run beside the grants. What each file holds and how it replays is on export_db_security.md.
+A row-level security policy is written to `vpd_policies/<table>.sql` and an application context the schema's package owns to `contexts/<context>.sql`, both read on every run beside the grants. What each file holds and how it replays is on [export_db_security.md](export_db_security.md).
 
 <br>
 
@@ -277,7 +278,7 @@ In a patch it installs in its own `assertions` section, after the tables and vie
 
 A SQL domain, a property graph, an MLE module and an MLE environment each carry their own `user_objects` row and each has a folder of its own, so a plain `export_db` sweeps them like any other type. None of the four comes from `DBMS_METADATA`, which refuses all four with `ORA-31600`.
 
-What each exports as, and the two repository references that stop dangling once they do, are on export_db_26ai.md.
+What each exports as, and the two repository references that stop dangling once they do, are on [export_db_26ai.md](export_db_26ai.md).
 
 <br>
 
@@ -311,7 +312,7 @@ EXPORTING 3 OBJECTS:
 
 ## When export_db refuses
 
-An object the database will not describe is listed under `WARNING - OBJECT EXPORT FAILED:` and the rest of the export is still written; a `-type` that names something `export_db` does not export is refused with exit `2`. Both screens, and what the next `-recent` run does about them, are on export_db_refusals.md.
+An object the database will not describe is listed under `WARNING - OBJECT EXPORT FAILED:` and the rest of the export is still written; a `-type` that names something `export_db` does not export is refused with exit `2`. Both screens, and what the next `-recent` run does about them, are on [export_db_refusals.md](export_db_refusals.md).
 
 <br>
 
@@ -330,6 +331,6 @@ An object the database will not describe is listed under `WARNING - OBJECT EXPOR
 | `-baseline [FILE]`, `--baseline [FILE]` | No | off | Record what this environment holds as a patch baseline: every object is rendered as an export renders it, then hashed at the path it would have been written to, and each table is stored beside the baseline as that rendered file. No object file is written or deleted. Refused beside a narrowing flag. See [export_db_layout.md](export_db_layout.md). |
 | `-silent`, `--silent` | No | off | Suppress per-object names and progress callbacks, keeping the banner, connection block, overview, export header and timer. |
 | `-compact`, `--compact` | No | off | Replace the per-object rows with one dotted progress bar per schema, labelled with the type being pulled. `-silent` outranks it. |
-| `-backup`, `--backup` | No | off | Each sequence keeps its `START WITH`. See backup.md. |
+| `-backup`, `--backup` | No | off | Each sequence keeps its `START WITH`. See [backup.md](backup.md). |
 
 Shared options (-root, -env, -schema, -config-dir, -key, -debug, -beep, -nobeep, -json) are on [console.md](console.md#shared-arguments).

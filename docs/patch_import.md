@@ -1,6 +1,6 @@
 # Importing an APEXlang Application (adtai patch -deploy -app)
 
-What `-app` on a `-deploy` run does with the application's committed `apexlang/` tree: which id it lands on, where it is staged, the signatures the log records, and what is refused before the first install script runs. The command and its flags are on [patch.md](patch.md); the loop from export to promotion is on apex_round_trip.md.
+What `-app` on a `-deploy` run does with the application's committed `apexlang/` tree: which id it lands on, where it is staged, the signatures the log records, and what is refused before the first install script runs. The command and its flags are on [patch.md](patch.md); the loop from export to promotion is on [apex_round_trip.md](apex_round_trip.md).
 
 <br>
 
@@ -113,55 +113,7 @@ ERROR - VALIDATION FAILED:
 
 ## Three signatures, read before anything is written
 
-`LATEST ON TARGET` is the live checksum of the application about to be written, `CHANGE BASED ON` the one `export_apex` recorded when it wrote the tree, and `DEPLOYING` a content hash of the tree on disk.
-
-The first two are APEX's own `CHECKSUM-SH256`, independent of ids and comparable across instances; the third opens `TREE:` because it answers a different question, what is on disk right now rather than what a live application looks like.
-
-```log
--- APEX APPLICATION 100 IMPORTED AS 100601
---   LATEST ON TARGET | (no application)
---   CHANGE BASED ON  | SH256:795mkyqBRAN1UkZCYSV6l3ntA3JyqzBP8fmKN6LOT7k=
---   MERGE BASE       | 9f2c1ab7d0e34c5f8b6a2d1e7c0f4a93b5d8e621
---   DEPLOYING        | TREE:785c6726ff679a37894c1eb3157b4f9862e797b5
---   DEPLOYED FROM    | sandbox/apex/100_ORDERS/apexlang
-```
-
-`DEPLOYED FROM` names the folder the application was read out of. The patch carries no copy of an APEXlang tree ([patch_content.md](patch_content.md)), so the log is the one place a reader finds where the bytes came from.
-
-`MERGE BASE` is the commit `export_apex -apexlang` recorded when it wrote the tree ([export_apex.md](export_apex.md#the-merge-base)). It is not a signature and moves no verdict.
-
-The row is absent for a tree exported without a recorded commit, which is every tree exported before this existed.
-
-**A promotion crossing environments compares the source, not the target.** `export_apex` records the environment it connected to beside `CHANGE BASED ON` ([export_apex.md](export_apex.md#the-application-checksum)). Exporting from PLAYGROUND and deploying onto WHATEVER would compare WHATEVER's live checksum against PLAYGROUND's recorded one, which can never match, so when the recorded environment differs from `-target`, `LATEST ON TARGET` is read and logged as always but the comparison instead reads the SOURCE application's live checksum on the environment it was actually exported from. A same-environment deploy, and an export recorded before this existed, compare `LATEST ON TARGET` exactly as shown above.
-
-**The target moving is a showstopper.** When the first two disagree, somebody changed the application after the tree was exported and an import would overwrite work this patch never saw, so the deploy refuses before its first install script. An application with no recorded signature refuses the same way: the run cannot say what the change was based on. An id nothing is installed on yet, the ordinary first sandbox import, is not drift and passes.
-
-The refusal says who changed the application, when, and how old your base is:
-
-```text
-  APP 100 CHANGED SINCE YOUR EXPORT
-
-  Deploying now would overwrite that work.
-
-  CHANGED BY  | DEVELOPER
-  CHANGED ON  | 2026-09-23 17:02
-  YOUR BASE   | 2026-09-23 16:58 (a5e59eb0)
-
-  1) adtai export_apex -app 100 -apexlang -files
-  2) reconcile your change with it
-  3) deploy again
-  4) or -force to overwrite
-```
-
-`CHANGED BY` and `CHANGED ON` are APEX's own `LAST_UPDATED_BY` and `LAST_UPDATED_ON`, the newer of the application and its pages. A Builder save names the developer. A deploy names the developer identity it ran under ([`IDENTITY.yaml`](config.md), and the stamp above), or the database user when there is none.
-
-They are read before the deploy locks the application, because the lock's build-status write stamps the application with this deploy's own user. An application imported outside ADT and untouched since carries no author, and both rows then read `(not recorded)`; an ADT import is stamped (above), so its rows name the deployer.
-
-`YOUR BASE` is when `export_apex` took the checksum the change was made against, so the gap to `CHANGED ON` is how far behind you are, with the commit the tree was exported at. A tree exported before ADT recorded that time reads `(export time not recorded)`.
-
-The checksums stay in the import log, which also records the author as a `LAST CHANGED` row, left out when APEX has none.
-
-**The first step is always the fetch.** The checksum the deploy compares against lives in `config/internal/apex.db`, and only an export refreshes it, so step 1 exports the live application and records its new checksum. How your change is then reconciled with it is yours, or your AI's: ADT names the step and no git command, because it cannot rebase or merge somebody's change reliably. The `-create` warning names the same two steps ([patch_install.md](patch_install.md#the-application-check)).
+Before its first install script, a deploy compares the application about to be written with the export the tree came from, and refuses when somebody moved it since. The signatures, the refusal, the per-file judgment and the readback are on [patch_drift.md](patch_drift.md).
 
 <br>
 

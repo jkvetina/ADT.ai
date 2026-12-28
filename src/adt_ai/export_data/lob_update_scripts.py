@@ -39,10 +39,12 @@ def write_lob_update_script(
     column: DataColumn,
     payload: str | bytes,
     column_types: Mapping[str, str] | None = None,
+    column_part: str | None = None,
 ) -> str | None:
+    """`column_part` is the column's part of the file name, its payload's own (`#1134`)."""
     if not key_columns:
         return None
-    script_path = folder / f"{row_key}.{column.name.lower()}.sql"
+    script_path = folder / f"{row_key}.{column_part or column.name.lower()}.sql"
     text_files.write_text(
         script_path,
         lob_update_sql(
