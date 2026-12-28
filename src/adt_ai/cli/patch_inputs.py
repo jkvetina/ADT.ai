@@ -25,7 +25,7 @@ from adt_ai.patch.topup import ConsoleTopUpReporter
 from adt_ai.shared.commit_cache import DEFAULT_COMMITS_TEMPLATE, current_branch
 from adt_ai.shared.commit_discovery import PatchRequest, ensure_commit_store_current
 from adt_ai.shared.commit_window import resolve_history_floor
-from adt_ai.shared.identity import resolve_commit_email
+from adt_ai.shared.identity import commit_account, load_identity, resolve_commit_email
 from adt_ai.shared.patch_folders import PatchFolder
 from adt_ai.shared.recent_state import is_bare_recent
 
@@ -184,7 +184,20 @@ def patch_authors(args: argparse.Namespace, root: Path) -> list[str] | None:
     return authors or None
 
 
+def deploying_account(args: argparse.Namespace, root: Path) -> str:
+    """Who this run deploys as, or would: ``apex_account``, else git's user name.
+
+    Resolved at the command's edge because only it knows `-config-dir`. `-deploy`
+    stamps the import with it (ADT #682), and `-create` predicts that deploy with
+    it (ADT #1147).
+    """
+    return commit_account(
+        load_identity(_config_search_paths(args.config_dir, root, _repo_root())), root
+    )
+
+
 __all__ = [
+    "deploying_account",
     "ensure_commit_store",
     "patch_authors",
 ]

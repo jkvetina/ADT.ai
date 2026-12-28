@@ -6,7 +6,7 @@
 
 It also answers what is connected to what: what an object uses, what uses it, what a change would break, which database objects an APEX application uses, and which of its pages lead into a page and where it leads next.
 
-And it finds where a piece of text lives, a JavaScript function, a plugin name, a column, across the APEX components, the static files, the database source, the commit history and the project's own files, in one run. With `-data` it finds a text or a number in the database's rows instead, on search_data.md.
+And it finds where a piece of text lives, a JavaScript function, a plugin name, a column, across the APEX components, the static files, the database source, the commit history and the project's own files, in one run. With `-data` it finds a text or a number in the database's rows instead, on [search_data.md](search_data.md).
 
 Every answer comes from a local store [`rebuild`](rebuild.md) keeps: history from the commit store, the graph and the APEX text from the dependency mirror ([storage_dependencies.md](storage_dependencies.md)) and the page links ([storage_flow.md](storage_flow.md)). A graph question refreshes a missing or stale store first ([below](#when-a-store-is-missing-or-stale)). The database source is read from the files [`export_db`](export_db.md) wrote.
 
@@ -420,7 +420,7 @@ When a restore matches more than one version of one file, the newest match wins,
 | -------- | ---------- | ------- | ----------- |
 | `TERM` | No | none | Text search: the text to find in every layer, written before any flag. |
 | `-layer`, `--layer` | Yes | all five | With `TERM`, the layers to search: `APEX`, `STATIC`, `DB`, `GIT` or `FILES`, case-insensitive, space- or comma-separated. |
-| `-data`, `--data` | No | off | With `TERM`, search the rows of the tables, views, materialized views and synonyms instead of the five layers, narrowed by `-schema`, `-name` and `-limit`. See search_data.md. |
+| `-data`, `--data` | No | off | With `TERM`, search the rows of the tables, views, materialized views and synonyms instead of the five layers, narrowed by `-schema`, `-name` and `-limit`. See [search_data.md](search_data.md). |
 | `-from`, `--from` | No | none | Graph question: the objects an object depends on, or the pages a page written `APP.PAGE` links to. |
 | `-to`, `--to` | No | none | Graph question: the objects that depend on an object, or the pages linking into a page written `APP.PAGE`. |
 | `-impact`, `--impact` | No | none | Graph question: everything affected if the object changes, walked transitively. |

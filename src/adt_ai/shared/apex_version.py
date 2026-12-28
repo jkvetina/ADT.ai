@@ -1,5 +1,30 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+#: Where an APEXlang export records the APEX release that described it (ADT #1064).
+TREE_MANIFEST = Path(".apex") / "apexlang.json"
+
+
+def tree_release(tree: Path) -> str:
+    """The `mmdVersion` the tree's export recorded, build suffix dropped, or ``""``.
+
+    Every APEXlang export writes `.apex/apexlang.json` with `mmdVersion`
+    (`26.1.0+3102`), the APEX release that described it. `application.apx`'s
+    own `version:` is the application's version attribute, never APEX's.
+    ``""`` for a tree with no manifest, one that does not parse, or one that
+    carries no version: an unknown release is never a warning. Shared by
+    `patch`'s target check (ADT #1064) and `doctor`'s SQLcl floor (ADT #1148).
+    """
+    try:
+        manifest = json.loads((Path(tree) / TREE_MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(manifest, dict):
+        return ""
+    return str(manifest.get("mmdVersion") or "").split("+", 1)[0].strip()
+
 
 def apex_version_tuple(apex_version: str | None) -> tuple[int, ...]:
     """Parse an APEX release string into a comparable ``(major, minor)`` tuple.

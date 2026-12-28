@@ -53,7 +53,7 @@ The author reads through `repo_authors`, and a subject too long for the line is 
 
 **Each tree is held to its own baseline**, its last clean run, kept in `config/internal/codescan.db` with twenty runs per tree. A finding is its file, rule, message and target, never its line, so a finding that moved is still the same one. Positions print 1-based; a finding about a whole component prints its file alone.
 
-**A run records only when nothing in it is new**, so a failing run never becomes the baseline and a fixed finding drops out of it: the bar only tightens. A tree's first run has nothing to compare with, so everything it holds is known; under `new` or `none` it records and passes, under `any` it passes and records only when it holds no finding at all. A tree carrying a BOM file never records (below). A store on disk that cannot be read, locked or corrupt, is not a first run: every finding is listed as new, the run fails and nothing is recorded, so the bar never resets by accident.
+**A run records only when nothing in it is new**, so a failing run never becomes the baseline and a fixed finding drops out of it: the bar only tightens. A tree's first run has nothing to compare with, so everything it holds is known; under `new` or `none` it records and passes, under `any` it passes and records only when it holds nothing but [known false positives](#known-false-positives). A tree carrying a BOM file never records (below). A store on disk that cannot be read, locked or corrupt, is not a first run: every finding is listed as new, the run fails and nothing is recorded, so the bar never resets by accident.
 
 `codescan_fail_on` decides what fails:
 
@@ -101,6 +101,34 @@ A suppressed finding is not a finding: it is neither listed nor counted, and the
 
 <br>
 
+## Known false positives
+
+Some findings no change to the source can clear: SQLcl reports them for one release pair whatever `application.apx` says.
+
+ADT carries a table of them. Each row is keyed on the SQLcl release the scan ran on and the APEX release the tree's export recorded (`mmdVersion` in its `.apex/apexlang.json`), both read on major and minor, and names the source condition that makes the finding false:
+
+| SQLcl | APEX | Rule | False when `application.apx` |
+| ----- | ---- | ---- | ---------------------------- |
+| 26.3 | 26.2 | `APEX-002` | sets both `authentication { scheme }` and `authorization { scheme }` |
+| 26.3 | 26.2 | `APEX-009` | sets `sessionStateProtection { enabled: true }` |
+| 26.3 | 26.2 | `APEX-031` | leaves `advanced.exactSubstitutions` at its default; setting it fails the compile |
+
+Such a finding prints where any finding prints, with one more line under its message naming the pair:
+
+```text
+  application.apx:1:1
+    APEX-002
+    Non-public pages must have an authentication scheme and an authorization
+    scheme at page or application scope.
+    KNOWN FALSE POSITIVE: SQLcl 26.3 on APEX 26.2
+```
+
+**It fails the run under no `codescan_fail_on`, `any` included, and is never new**: beyond the baseline it counts as known, and the run records it, so from then on only `any` lists it. In `-json` each one is a `warning` carrying `known_false_positive`, its pair. The same table holds the `patch_codescan` gate.
+
+A finding whose release pair or condition does not match is a finding as before. `APEX-009` on a `sessionStateProtection` naming no `enabled` is right, not false: APEX 26.2 exports a disabled protection that way. No key switches the table off, and `codescan_ignore` still suppresses any finding outright.
+
+<br>
+
 ## The rule profile
 
 `codescan_rules` in `config/config.yaml` names the rules a run reports, by the code SQLcl prints. An empty list, the default, reports every rule. A code closed by `*` takes every rule it starts with, `G-7*` or `APEX-*`, and that is the only wildcard. The same list holds the `patch_codescan` gate.
@@ -116,7 +144,7 @@ The shipped `config/config.yaml` carries one profile in its comment, the rules o
 | Rule | The standard it holds |
 | ---- | --------------------- |
 | `APEX-001` | Every page carries an authorization scheme |
-| `APEX-002` | Every page carries an authorization scheme |
+| `APEX-002` | Every page carries an authorization scheme ([a known false positive](#known-false-positives) on SQLcl 26.3 with APEX 26.2) |
 | `APEX-029` | The application sets an error handling function, never the default |
 | `APEX-049` | Values are bound, never concatenated into SQL |
 | `APEX-050` | Values are bound, never concatenated into SQL |

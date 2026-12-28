@@ -443,3 +443,6 @@ class DeploymentRunResult:
     #: else. Empty when `patch_apex_build_status` names no status for this target
     #: environment, which is the default, and then the console grows no row.
     apex_locks: dict[int, Any] = field(default_factory=dict)
+    #: One `ApexReadback` per in-place import read back under
+    #: `deploy_verify_readback` (ADT #1139); one that differs fails the run.
+    apex_readbacks: list[Any] = field(default_factory=list)

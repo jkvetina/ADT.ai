@@ -24,7 +24,6 @@ names the command, the developer runs it.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,11 +33,8 @@ from adt_ai.patch.apex_scan import resolve_apex_version
 from adt_ai.patch.layout import apex_app_id, apex_app_root, is_apexlang_path
 from adt_ai.patch.selection import apex_owner_schemas
 from adt_ai.shared.apex_paths import APEXLANG_DIR
-from adt_ai.shared.apex_version import apex_version_tuple
+from adt_ai.shared.apex_version import TREE_MANIFEST, apex_version_tuple, tree_release
 from adt_ai.validate.files import ValidateTarget
-
-#: Where an APEXlang export records the release that wrote it.
-TREE_MANIFEST = Path(".apex") / "apexlang.json"
 
 #: The export that brings a tree up to the target's release.
 EXPORT_COMMAND = "adtai export_apex -app {app_id} -apexlang"
@@ -51,21 +47,6 @@ class ReleaseDrift:
     app_id  : int
     tree    : str
     target  : str
-
-
-def tree_release(tree: Path) -> str:
-    """The `mmdVersion` the tree's export recorded, build suffix dropped, or ``""``.
-
-    ``""`` for a tree with no manifest, one that does not parse, or one that
-    carries no version: an unknown release is never a warning.
-    """
-    try:
-        manifest = json.loads((Path(tree) / TREE_MANIFEST).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ""
-    if not isinstance(manifest, dict):
-        return ""
-    return str(manifest.get("mmdVersion") or "").split("+", 1)[0].strip()
 
 
 def release_drift(app_id: int, tree: Path, target_release: str | None) -> ReleaseDrift | None:

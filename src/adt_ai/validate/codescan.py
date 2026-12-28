@@ -2,11 +2,15 @@
 
 `codescan` is SQLcl's own code-quality scanner, and like `apex validate` it
 answers on a bare `sql -S /nolog` session: no connection, no credentials. The
-script is two lines, measured on SQLcl 26.3.0.0 and recorded by
+script is measured on SQLcl 26.3.0.0 and recorded by
 `tests/fixtures/capture_codescan_transcripts.py`:
 
+    version
     codescan -path "<tree>" -format json -output "<report>"
     exit;
+
+`version` asks, in the same session and at no extra start, which SQLcl release
+the scan runs on: the known false positives are keyed on it (ADT #1140).
 
 One call per tree for the reason `runner.py` gives: a batch is cheaper but a
 single blocking call, and a per-tree row that streams its clock is the console
@@ -39,7 +43,7 @@ import shutil
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -68,6 +72,9 @@ from adt_ai.validate.runner import ValidateReporter, record_timer, timer_estimat
 SqlclRequest = Callable[..., str]
 
 CODESCAN_COMMAND = 'codescan -path "{path}" -format json -output "{report}"'
+
+#: Asked ahead of the scan for the release the known false positives match.
+VERSION_COMMAND = "version"
 
 #: The `apex.db` timer one scan of an application is recorded under, beside
 #: `validate`'s compile timer, so its row counts down the same way.
@@ -178,7 +185,7 @@ class CodescanRunner:
 
 
 def build_script(tree: Path, report: Path, settings: Path | None = None) -> str:
-    """The two-line script, refusing a path SQLcl's quoting cannot carry.
+    """The scan's script, refusing a path SQLcl's quoting cannot carry.
 
     ``settings`` is named by its bare name: SQLcl 26.3 resolves `-settings`
     against `-path`, and an absolute path came back as `<path>/<path>`.
@@ -188,7 +195,7 @@ def build_script(tree: Path, report: Path, settings: Path | None = None) -> str:
     command = CODESCAN_COMMAND.format(path=path, report=report.as_posix())
     if settings is not None:
         command += f' -settings "{settings.name}"'
-    return "\n".join([command, "exit;"])
+    return "\n".join([VERSION_COMMAND, command, "exit;"])
 
 
 def settings_entries(
@@ -255,6 +262,7 @@ def verdict(
     *,
     bom      : bool,
     rules    : tuple[str, ...] = (),
+    false    : Collection[Finding] = (),
 ) -> TreeVerdict:
     """What one tree's scan means under `codescan_fail_on`, and whether it records.
 
@@ -269,6 +277,10 @@ def verdict(
     the run, and the caller still records every finding the scan made. A rule
     taken into the profile later therefore finds its old findings already
     known, and one dropped from it is not counted as fixed.
+
+    **A known false positive (``false``, ADT #1140) is listed where it would
+    be, and fails nothing:** never new under any setting, `any` included, so
+    beyond the baseline it counts as known and the run still records it.
     """
     if scan.outcome not in (CLEAN, FINDINGS):
         return TreeVerdict(None, (), violated=False, records=False)
@@ -277,15 +289,32 @@ def verdict(
         previous = Counter({
             key: count for key, count in previous.items() if rule_selected(key[1], rules)
         })
-    comparison = compare(previous, findings)
+    beyond = compare(previous, findings)
+    comparison = excuse(beyond, false)
     if fail_on == FAIL_ON_ANY:
         listed = tuple(sorted(findings, key=finding_order))
-        violated = bool(findings)
+        violated = any(finding not in false for finding in findings)
     else:
-        listed = comparison.new_findings
+        # Listed where a new finding is, the false ones among them (Jan's pick).
+        listed = beyond.new_findings
         violated = fail_on != FAIL_ON_NONE and comparison.new > 0
     records = not bom and not violated and comparison.new == 0
     return TreeVerdict(comparison, listed, violated, records)
+
+
+def excuse(comparison: Comparison, false: Collection[Finding]) -> Comparison:
+    """``comparison`` with every known false positive it called new counted as known."""
+    excused = [finding for finding in comparison.new_findings if finding in false]
+    if not excused:
+        return comparison
+    return Comparison(
+        known        = comparison.known + len(excused),
+        new          = comparison.new - len(excused),
+        fixed        = comparison.fixed,
+        new_findings = tuple(f for f in comparison.new_findings if f not in false),
+        first_run    = comparison.first_run,
+    )
+
 
 
 def bom_files(tree: Path) -> list[str]:
@@ -380,6 +409,7 @@ __all__ = [
     "SETTINGS_EXCLUDE",
     "SETTINGS_PREFIX",
     "SOURCE_SUFFIXES",
+    "VERSION_COMMAND",
     "CodescanRequest",
     "CodescanRunner",
     "TreeOutcome",
@@ -388,6 +418,7 @@ __all__ = [
     "build_script",
     "codescan_targets",
     "database_trees",
+    "excuse",
     "path_inside",
     "settings_entries",
     "verdict",

@@ -149,7 +149,7 @@ When `-app` names an application whose owner is not among the requested schemas,
 
 An owner the connection file does not name gets no segment, because there is no connection for it. The schema that found the owner exports the application into its own folder, and warns about nothing. An id it cannot reach is named under `WARNING - APP NOT FOUND:`.
 
-A connection with an `ords:` key reaches the database over HTTPS instead of the listener port. An export then sends the statements that build its export collection together with the read of it, because every REST request is a session of its own. Details are on connection_ords.md.
+A connection with an `ords:` key reaches the database over HTTPS instead of the listener port. An export then sends the statements that build its export collection together with the read of it, because every REST request is a session of its own. Details are on [connection_ords.md](connection_ords.md).
 
 <br>
 
@@ -232,7 +232,7 @@ The checksum says whether the target moved. The commit says what the tree on dis
 
 **`-apexlang` records the commit its tree was exported at, beside the checksum.** No flag, and nothing else to run: an export from a checkout at `9f2c1ab` stores `9f2c1ab` as the base of the tree it just wrote. A project outside version control records nothing and exports exactly as before. The export reads where the repository sits and writes nothing to git.
 
-A refused deploy prints it as `YOUR BASE`, and its first step is this export again, since only an export refreshes the recorded checksum ([patch_import.md](patch_import.md)). A team that wants a shared DEV branch makes its own and points `patch -branch` at it.
+A refused deploy prints it as `YOUR BASE`, and its first step is this export again, since an export refreshes the recorded checksum ([patch_drift.md](patch_drift.md)). A team that wants a shared DEV branch makes its own and points `patch -branch` at it.
 
 <br>
 
@@ -293,7 +293,7 @@ With no window either reaches over all time and the export lists what it wrote, 
 | `-rest`, `--rest` | No | off | Export REST services. **Schema-level**, written once per schema, and it runs even when the schema hosts no application. Templates, handlers and parameters are written in deterministic order, so unchanged services re-export byte-identically. Runs through SQLcl on a named `ADT_…` connection, wallet included. A schema publishing no REST modules exports an empty folder and succeeds; a session that could not connect, or one whose output carries a database error anywhere in it, fails the run with the full SQLcl output attached. An export that stopped before its closing `COMMIT;`, which is what a run cut off at the deadline looks like, fails the same way. A failed export writes no module file at all, including the modules that had already printed cleanly, so the folder is never left holding half a schema. Bounded by `rest_timeout_seconds` (default 60). |
 | `-files`, `--files` | No | off | Export the static application files. |
 | `-files_ws`, `--files_ws`, `--files-ws` | No | off | Export the static workspace files. **Schema-level**, exactly like `-rest`. |
-| `-backup`, `--backup` | No | off | Export saved public and private interactive reports and their notifications. See backup.md. |
+| `-backup`, `--backup` | No | off | Export saved public and private interactive reports and their notifications. See [backup.md](backup.md). |
 | `-compact`, `--compact` | No | off | Replace the per-application blocks and their action rows with one time-weighted progress row per unit of work: one per application, one per schema-level slice. The `APEX APPLICATIONS:` overview stays above them, and a closed row names the unit without the slice it ran last. |
 
 Shared options (-root, -env, -schema, -config-dir, -key, -debug, -beep, -nobeep, -json) are on [console.md](console.md#shared-arguments).

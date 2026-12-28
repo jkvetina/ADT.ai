@@ -206,6 +206,7 @@ def codescan_tree(
     severity : str,
     known    : Sequence[Finding] = (),
     blame    : Mapping[str, str] | None = None,
+    false    : Mapping[Finding, str] | None = None,
 ) -> None:
     """One tree's codescan findings: what the gate listed, then what its baseline holds.
 
@@ -213,11 +214,19 @@ def codescan_tree(
     warning under `codescan_fail_on: none` or `patch_codescan: warn`. A known
     finding is always a warning, the problem the baseline already accepted.
     ``blame`` names who changed a new finding's file last (ADT #1023), as its hint.
+    ``false`` maps a known false positive to its release pair (ADT #1140): it
+    fails nothing, so it is a warning wherever it sits, carrying the pair as
+    `known_false_positive` (Jan's pick).
     """
+    false = false or {}
     for finding in listed:
-        _codescan_finding(tree, finding, severity, (blame or {}).get(finding.file))
+        pair = false.get(finding)
+        _codescan_finding(
+            tree, finding, "warning" if pair else severity,
+            None if pair else (blame or {}).get(finding.file), pair,
+        )
     for finding in known:
-        _codescan_finding(tree, finding, "warning")
+        _codescan_finding(tree, finding, "warning", None, false.get(finding))
 
 
 def known_findings(
@@ -242,6 +251,7 @@ def _codescan_finding(
     finding  : Finding,
     severity : str,
     hint     : str | None = None,
+    pair     : str | None = None,
 ) -> None:
     run_report.diagnostic(
         severity,
@@ -253,6 +263,7 @@ def _codescan_finding(
         # A component-level finding names its component and no position.
         object_name = finding.target or None,
         hint        = hint,
+        known_false_positive = pair,
     )
 
 

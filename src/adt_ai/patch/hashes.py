@@ -28,7 +28,7 @@ header. Read the baseline rather than reproducing a hash by hand.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -288,6 +288,7 @@ def write_baseline(
     target_env: str,
     stamp: str,
     source: str = SNAPSHOT,
+    identity_lines: Sequence[str] = (),
 ) -> Path:
     """Write the baseline whole, recording how it knows.
 
@@ -296,14 +297,16 @@ def write_baseline(
     2026-08-21, having proposed advancing a baseline from deploys and then
     argued against his own proposal: *"That does not reflect what we actually
     might have there."* Correct, and the answer is to say which one it is.
+    ``identity_lines`` name the database it describes (`baseline_identity`).
     """
     return _write_hash_lines(
         path,
         hashes,
         commits,
-        header = (
-            f"# baseline {target_env.upper()} {stamp} ({len(hashes)} files) {source}"
-        ),
+        header = "\n".join([
+            f"# baseline {target_env.upper()} {stamp} ({len(hashes)} files) {source}",
+            *identity_lines,
+        ]),
     )
 
 
@@ -315,6 +318,7 @@ def merge_into_baseline(
     target_env: str,
     stamp: str,
     removed: Iterable[str] = (),
+    identity_lines: Sequence[str] = (),
 ) -> tuple[Path, int, int]:
     """Advance the baseline by exactly what a patch shipped, and nothing else.
 
@@ -347,6 +351,7 @@ def merge_into_baseline(
         # A deploy records what a patch CLAIMS it landed, which is a belief about
         # the target however careful the three rules above are (`#452`).
         source     = DEPLOYED,
+        identity_lines = identity_lines,
     )
     return written, advanced, len(gone)
 
@@ -359,6 +364,7 @@ def replace_measured_scope(
     covered: Callable[[str], bool],
     target_env: str,
     stamp: str,
+    identity_lines: Sequence[str] = (),
 ) -> tuple[Path, dict[str, int]]:
     """Fold a measured reading of one scope into the baseline (`#452`).
 
@@ -390,6 +396,7 @@ def replace_measured_scope(
         target_env = target_env,
         stamp      = stamp,
         source     = MEASURED,
+        identity_lines = identity_lines,
     )
     in_scope_before = {file: value for file, value in previous.items() if covered(file)}
     return written, {

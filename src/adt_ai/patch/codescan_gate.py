@@ -31,6 +31,12 @@ vouching for it, so every finding in it is new: the gate never records, so a
 first-run pass the way `validate` takes one would pass every patch forever.
 `codescan_fail_on` decides what counts, as it does for `validate`.
 
+**A known false positive fails neither** (ADT #1140,
+`validate/codescan_known.py`): it is listed where it would be, under its own
+line, and counts as known. Its `application.apx` and export manifest are read
+from the project root, which is what the stage mirrors: an APEXlang file ships
+off disk, and the manifest's hidden folder is never staged.
+
 **`warn` lists and builds, `block` lists and refuses** before the folder is
 made, so a refusal leaves nothing behind. A scan that could not be read, read
 none of the files, or met a file opening on a UTF-8 BOM (read by codescan as
@@ -45,7 +51,7 @@ import shutil
 import tempfile
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -70,8 +76,10 @@ from adt_ai.validate.codescan import (
     CodescanRunner,
     bom_files,
     database_trees,
+    excuse,
 )
 from adt_ai.validate.codescan_baseline import Comparison, baseline, compare, finding_order
+from adt_ai.validate.codescan_known import known_false_positives
 from adt_ai.validate.codescan_report import CLEAN, FINDINGS, Finding, TreeScan
 from adt_ai.validate.files import ValidateTarget, discover_targets, tree_label
 
@@ -118,6 +126,8 @@ class PatchScan:
     #: Under `codescan_fail_on: any` every finding is listed, as errors.
     every      : bool
     violated   : bool
+    #: Each listed known false positive, mapped to its release pair (ADT #1140).
+    false      : Mapping[Finding, str] = field(default_factory=dict)
 
 
 class CodescanGateError(PatchError):
@@ -223,14 +233,19 @@ def judge(
         finding for finding in scan.findings
         if finding.file in carried and rule_selected(finding.rule, rules)
     ]
-    comparison = held_to_baselines(root, config, findings, staged, rules=rules)
+    false = known_false_positives(findings, root, scan.sqlcl)
+    beyond = held_to_baselines(root, config, findings, staged, rules=rules)
+    comparison = excuse(beyond, false)
     if every:
         listed = tuple(sorted(findings, key=finding_order))
-        violated = bool(findings)
+        violated = any(finding not in false for finding in findings)
     else:
-        listed = comparison.new_findings
+        listed = beyond.new_findings
         violated = fail_on != FAIL_ON_NONE and comparison.new > 0
-    return PatchScan(label, scan, listed, comparison, boms, every, violated or bool(boms))
+    shown = {finding: pair for finding, pair in false.items() if finding in listed}
+    return PatchScan(
+        label, scan, listed, comparison, boms, every, violated or bool(boms), shown,
+    )
 
 
 def held_to_baselines(

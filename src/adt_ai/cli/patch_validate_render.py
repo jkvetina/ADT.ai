@@ -201,7 +201,7 @@ def print_patch_codescan(
         print(result.scan.raw.rstrip("\n"))
         print()
     if result.listed:
-        _print_findings(label, result.listed, every=result.every)
+        _print_findings(label, result.listed, every=result.every, false=result.false)
     _print_bom_files(
         [ValidateTarget(Path(label), label)], {label: list(result.boms)}
     )
@@ -227,7 +227,7 @@ def _record_patch_codescan(result: PatchScan, root: Path, *, blocks: bool) -> No
     severity = "error" if blocks and result.violated else "warning"
     if result.scan.outcome == UNRECOGNISED:
         json_findings.codescan_unread(root, result.scan.raw, severity)
-    json_findings.codescan_tree(root, result.listed, severity=severity)
+    json_findings.codescan_tree(root, result.listed, severity=severity, false=result.false)
     json_findings.codescan_boms(root, result.boms, severity)
     if result.scan.outcome == EMPTY:
         run_report.diagnostic(

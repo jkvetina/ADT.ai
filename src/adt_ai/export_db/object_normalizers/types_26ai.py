@@ -32,7 +32,7 @@ def normalize_domain(lines: list[str], context: NormalizationContext) -> list[st
     kept = _ensure_statement_semicolon(_trim_trailing_blank_lines(list(lines)))
     return _drop_create_wrap(
         kept,
-        f"DROP DOMAIN {qualified(context.object_name.upper(), context)}",
+        f"DROP DOMAIN {qualified(context.drop_name, context)}",
         slash = False,
     )
 

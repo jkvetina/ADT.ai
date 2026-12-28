@@ -1,6 +1,6 @@
 # APEX Cache (adtai export_apex)
 
-`export_apex` remembers what it learns about a project's applications in `config/internal/apex.db`: which schema owns each application, its alias and page count, its checksum, the commit its APEXlang tree was exported at, the workspace developers, how long each export action took, and the watermark bare `-recent` measures from. The owner spares a wasted connection on the next run.
+`export_apex` remembers what it learns about a project's applications in `config/internal/apex.db`: which schema owns each application, its alias and page count, its checksum, the commit and file versions of its exported APEXlang tree, the workspace developers, how long each export action took, and the watermark bare `-recent` measures from. The owner spares a wasted connection on the next run.
 
 <br>
 
@@ -38,8 +38,22 @@ erDiagram
         format TEXT PK
         exported_at TEXT
     }
+    tree_files {
+        app_id INTEGER PK
+        path TEXT PK
+        hash TEXT
+    }
+    deployed_files {
+        app_id INTEGER PK
+        path TEXT PK
+        deployed_at TEXT PK
+        deployed_by TEXT
+        hash TEXT
+    }
     applications ||--o{ timers : times
     applications ||--o{ watermarks : stamps
+    applications ||--o{ tree_files : records
+    applications ||--o{ deployed_files : received
 ```
 
 Nothing is declared: the lines say which rows describe the same application, and the store keeps them consistent by writing every table from the same run. A timer or a watermark can outlive its listing row, so a link would refuse rows the export means to keep.
@@ -102,15 +116,41 @@ Nullable is No where the column is declared NOT NULL or belongs to the primary k
 
 <br>
 
+### tree_files
+
+| Column | Type    | Nullable | Key | Meaning                                                                                                                        |
+| ------ | ------- | -------- | --- | ------------------------------------------------------------------------------------------------------------------------------ |
+| app_id | INTEGER | No       | PK  | The application id.                                                                                                            |
+| path   | TEXT    | No       | PK  | The file's path under the APEXlang tree, `pages/p00004-monthly-report.apx`; `deployments/` and the static payloads are absent. |
+| hash   | TEXT    | No       |     | The file's payload hash when the last `-apexlang` export wrote it, or a deploy's readback confirmed it.                        |
+
+An `-apexlang` export replaces an application's rows; a readback that matched updates the rows of the files it imported. `patch -deploy -app` reads them when `deploy_drift_scope` is `files` and the application moved since the export: a file it imports counts as changed only when its live copy matches neither this version nor the file being deployed.
+
+<br>
+
+### deployed_files
+
+| Column      | Type    | Nullable | Key | Meaning                                                 |
+| ----------- | ------- | -------- | --- | ------------------------------------------------------- |
+| app_id      | INTEGER | No       | PK  | The application id.                                     |
+| path        | TEXT    | No       | PK  | The imported file's path under the APEXlang tree.       |
+| deployed_at | TEXT    | No       | PK  | When APEX stamped the import, local time to the minute. |
+| deployed_by | TEXT    | No       |     | The developer identity the deploy ran under.            |
+| hash        | TEXT    | No       |     | The payload hash of the file as it was deployed.        |
+
+What this checkout deployed onto an application's own id. A drift refusal reads it to tell your own earlier deploy from a colleague's change, because APEX records who deployed and never which files. A deploy drops the rows older than the last export.
+
+<br>
+
 ## Indexes
 
-None. Every read is by primary key, and the tables are small: one row per application, developer, action or watermark.
+None. Every read is by primary key, and the tables are small: one row per application, developer, action, watermark, tree file or deployed file.
 
 <br>
 
 ## Version and lifetime
 
-The file is at version 7. A version 1 file, which keyed its watermarks by a TEXT application id and allowed an empty version value, is lifted in place on open with every watermark kept; a watermark row that never named an application is dropped.
+The file is at version 9. A version 1 file, which keyed its watermarks by a TEXT application id and allowed an empty version value, is lifted in place on open with every watermark kept; a watermark row that never named an application is dropped.
 
 A version 2 file gains `base_commit` as an added column, so every checksum it already recorded is left exactly where it was. A version 3 file loses `workspace_id`, which every export stored and nothing read, and keeps every other value.
 
@@ -121,3 +161,5 @@ A version 6 file loses every `applications` column the table above does not list
 Both stamps are the database's. `updated_at` is APEX's own last-updated time at minute precision, read off the application listing. `exported_at` is read from the database clock before the export lists anything, so an object changed during the run is still selected next time, and it advances only for a run that covered the whole application.
 
 Every write is an upsert, so a half-finished run can be repeated and the checksum can land on a later pass without erasing the listing row. Delete the file to start over: the next run refills applications and developers, the timers restart from nothing, and bare `-recent` exports everything once.
+
+A version 7 file gains `tree_files` as a new table, empty until the next `-apexlang` export fills it, and a version 8 file gains `deployed_files`, empty until the next deploy.

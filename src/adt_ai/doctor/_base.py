@@ -149,6 +149,14 @@ class DoctorResult:
     checks           : tuple[CheckResult, ...] = ()
 
 
+@dataclass(frozen=True)
+class ApexlangShortfall:
+    """An installed SQLcl below what the project's APEXlang exports need."""
+
+    installed : str
+    needed    : str
+
+
 class DoctorHost(Protocol):
     """The concrete runner surface consumed by the Doctor mixins."""
 
@@ -171,11 +179,11 @@ class DoctorHost(Protocol):
     version_cache_ttl     : float
     _package_root_is_checkout: bool
     _stale_components     : set[str]
-    # The installed SQLcl version when this project's APEXlang exports outrank
-    # it, else "". Resolved once per run, before the version rows stream, so the
+    # Both numbers when this project's APEXlang exports outrank the installed
+    # SQLcl, else None. Resolved once per run, before the version rows stream, so the
     # SQLcl row and the `ACTIONS:` section report one verdict rather than two.
-    _apexlang_sqlcl_shortfall: str
-    # The same for a project gating on `validate -codescan` (ADT #1026).
+    _apexlang_sqlcl_shortfall: ApexlangShortfall | None
+    # The installed version, else "", for a project gating on `validate -codescan` (ADT #1026).
     _codescan_sqlcl_shortfall: str
 
     def _add(self, lines: list[str], line: str) -> None: ...
@@ -214,6 +222,16 @@ def _normalize_oracledb_version(value: str) -> str:
 
 def _version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in re.findall(r"\d+", version))
+
+
+def _installed_version(value: str) -> str:
+    """The text a version check returned, or "" when it is no version.
+
+    A failed `sql -V` leaves its error here, and `_version_key` reads the digits
+    of any text: "exit status 1" would compare as release 1 (ADT #1153).
+    """
+    text = str(value or "").strip()
+    return text if re.match(r"\d+\.\d", text) else ""
 
 
 # A release number, optionally spelled with the tag's own `v` prefix.
@@ -299,6 +317,7 @@ __all__ = [
     "_normalize_java_version",
     "_normalize_oracledb_version",
     "_version_key",
+    "_installed_version",
     "_normalize_target_version",
     "_is_newer_version",
     "_is_certificate_error",

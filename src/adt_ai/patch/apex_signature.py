@@ -49,8 +49,9 @@ BASE row name. It is not a signature: it moves no verdict, and a tree with no
 recorded commit refuses and passes exactly as it did before.
 
 **The way out names the fetch, never a git command** (ADT #1062). The checksum
-the gate compares lives in `config/internal/apex.db` and only an export moves
-it, so step one is always the export that fetches the live application. How the
+the gate compares lives in `config/internal/apex.db` and an export moves it
+(so does a deploy's readback under `deploy_verify_readback`, ADT #1139), so
+step one is always the export that fetches the live application. How the
 change is then reconciled with it is the developer's: ADT cannot rebase or merge
 somebody's change reliably, so it names the step and not the command.
 
@@ -77,17 +78,15 @@ store written before this) compare `on_target` exactly as before.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from adt_ai.patch import queries
+from adt_ai.patch.apex_change import NOT_RECORDED, LastChange, read_last_change
 from adt_ai.shared.apex_checksum import read_apex_checksum
 from adt_ai.shared.apex_store import ApexStore
 from adt_ai.shared.git_files import file_payload_hash
-from adt_ai.shared.row_values import row_value
 
 # What the tree hash announces itself as, so no reader mistakes it for a value
 # APEX computed. APEX's own values open `SH256:`.
@@ -124,6 +123,11 @@ FETCH_COMMAND = "adtai export_apex -app {app_id} -apexlang -files"
 #: The drift way out's second step, worded as the user's own action.
 RECONCILE_STEP = "reconcile your change with it"
 
+#: Under the steps when the change is the developer's own deploy (ADT #1147).
+READBACK_LINE = (
+    "  deploy_verify_readback: True keeps your own deploys from counting as a change"
+)
+
 
 @dataclass(frozen=True)
 class RecordedExport:
@@ -137,26 +141,6 @@ class RecordedExport:
     checksum_at : str = ""
     checksum_env: str = ""
     base_commit : str = ""
-
-
-@dataclass(frozen=True)
-class LastChange:
-    """Who last moved a live application and when, as APEX recorded it.
-
-    Empty on an application nobody has touched since it was imported: an import
-    leaves every row's author and date blank, measured on APEX 26.1.0.
-    """
-
-    by : str = ""
-    on : str = ""
-
-    @property
-    def known(self) -> bool:
-        return bool(self.by or self.on)
-
-    def describe(self) -> str:
-        """`by JAN on 2026-09-23 16:55`, the log row's one-line form."""
-        return f"by {self.by or _NOT_RECORDED} on {self.on or _NOT_RECORDED}"
 
 
 @dataclass(frozen=True)
@@ -185,6 +169,9 @@ class ApexSignatures:
     # calls LATEST ON TARGET, because a promotion overwrites the target by
     # design and its live checksum was never going to match.
     on_source   : str | None = None
+    # Who moved that source, read only when it drifted (ADT #1147): the refusal
+    # names them, while ``last_change`` stays the target's, which the log prints.
+    source_change : LastChange = LastChange()
 
     @property
     def verdict(self) -> str:
@@ -221,59 +208,6 @@ def read_target_signature(gateway: Any, app_id: int) -> str:
         if not _is_missing_application(error):
             raise
         return ""
-
-
-def read_last_change(
-    gateway : Any,
-    app_id  : int,
-    *,
-    now     : datetime | None = None,
-) -> LastChange:
-    """Who last moved ``app_id`` and when, or an empty answer when nobody can say.
-
-    Every failure is the empty answer, not only a missing application: the name
-    is a courtesy on a refusal the checksums already decided, and a view a
-    grant hides must not turn that refusal into a database error.
-    """
-    try:
-        rows = gateway.fetch_all(queries.APEX_LAST_CHANGE_QUERY, {"app_id": app_id})
-    except Exception:  # noqa: BLE001 - attribution never fails a deploy
-        return LastChange()
-    for row in rows:
-        return LastChange(
-            by = str(row_value(row, "CHANGED_BY") or "").strip(),
-            on = _local_minute(
-                str(row_value(row, "CHANGED_ON") or "").strip(),
-                str(row_value(row, "DB_NOW") or "").strip(),
-                now or datetime.now(),
-            ),
-        )
-    return LastChange()
-
-
-#: The database clock and this machine's differ by whole time zones plus a few
-#: seconds of round trip, so the offset is snapped to the quarter hour every
-#: real zone sits on.
-_ZONE_STEP = timedelta(minutes=15)
-
-
-def _local_minute(changed_on: str, db_now: str, now: datetime) -> str:
-    """``changed_on`` moved from the database's clock onto this machine's.
-
-    The export stamp YOUR BASE prints is local, so CHANGED ON has to be too or
-    the two cannot be read against each other. A value that does not parse is
-    printed as APEX gave it, to the minute, rather than dropped.
-    """
-    try:
-        changed = datetime.strptime(changed_on, _DB_FORMAT)
-        offset = now - datetime.strptime(db_now, _DB_FORMAT)
-    except ValueError:
-        return changed_on[:16]
-    snapped = round(offset / _ZONE_STEP) * _ZONE_STEP
-    return (changed + snapped).strftime("%Y-%m-%d %H:%M")
-
-
-_DB_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 def _is_missing_application(error: BaseException) -> bool:
@@ -365,15 +299,17 @@ def collect_signatures(
     """
     recorded = recorded_export(root, app_id)
     on_source: str | None = None
+    source_change = LastChange()
     if (
         signature_gateway_factory is not None
         and recorded.checksum_env
         and target_env
         and recorded.checksum_env.upper() != target_env.upper()
     ):
-        on_source = read_target_signature(
-            signature_gateway_factory(recorded.checksum_env, owner), app_id
-        )
+        source = signature_gateway_factory(recorded.checksum_env, owner)
+        on_source = read_target_signature(source, app_id)
+        if on_source and on_source != recorded.checksum:
+            source_change = read_last_change(source, app_id)
     return ApexSignatures(
         app_id      = app_id,
         target_id   = target_id,
@@ -386,6 +322,7 @@ def collect_signatures(
         deploying   = tree_signature(tree_root),
         base_commit = recorded.base_commit,
         on_source   = on_source,
+        source_change = source_change,
         last_change = (
             last_change if last_change is not None
             else read_last_change(gateway, target_id)
@@ -434,7 +371,12 @@ def signature_lines(signatures: ApexSignatures, *, forced: bool = False) -> list
     return lines
 
 
-def drift_message(signatures: ApexSignatures) -> str:
+def drift_message(
+    signatures : ApexSignatures,
+    files      : Sequence[str] = (),
+    *,
+    own_deploy : bool = False,
+) -> str:
     """The refusal: a headline, who and when on both sides, and the way out.
 
     Rows a person reads, not values a machine compares (ADT #925, Jan: the
@@ -448,6 +390,11 @@ def drift_message(signatures: ApexSignatures) -> str:
     The first line is a short uppercase headline and the reason moves below it
     (ADT #934). Jan, on the sentence that opened it: *"Should be shorter and
     uppercased."*
+
+    ``files`` are the imported files that changed, a plain list under the rows,
+    empty when the whole application was judged. ``own_deploy`` ends the screen
+    on the setting that would have let this deploy through (both ADT #1147,
+    Jan's picks).
     """
     if signatures.verdict == UNKNOWN:
         headline, steps = unrecorded_rows(signatures)
@@ -467,8 +414,10 @@ def drift_message(signatures: ApexSignatures) -> str:
             "  Deploying now would overwrite that work.",
             "",
             *change_rows(signatures),
+            *(["", *(f"  {name}" for name in files)] if files else []),
             "",
             *_numbered([*recovery_steps(signatures), "deploy again", "or -force to overwrite"]),
+            *(["", READBACK_LINE] if own_deploy else []),
         ]
     )
 
@@ -482,8 +431,8 @@ def change_rows(signatures: ApexSignatures) -> list[str]:
     """
     change = signatures.last_change
     return [
-        f"  CHANGED BY  | {change.by or _NOT_RECORDED}",
-        f"  CHANGED ON  | {change.on or _NOT_RECORDED}",
+        f"  CHANGED BY  | {change.by or NOT_RECORDED}",
+        f"  CHANGED ON  | {change.on or NOT_RECORDED}",
         f"  YOUR BASE   | {_base(signatures)}",
     ]
 
@@ -523,10 +472,6 @@ def export_command(signatures: ApexSignatures) -> str:
 def _numbered(steps: list[str]) -> list[str]:
     """`  1) <step>` and on, two spaces in like every other refusal row."""
     return [f"  {number}) {step}" for number, step in enumerate(steps, start=1)]
-
-
-#: What a row says when APEX kept no value, which is every row an import wrote.
-_NOT_RECORDED = "(not recorded)"
 
 
 def _base(signatures: ApexSignatures) -> str:

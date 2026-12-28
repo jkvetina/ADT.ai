@@ -36,11 +36,6 @@ def safe_identifier(value: str, *, role: str = "identifier") -> str:
     return value
 
 
-def safe_identifiers(values: Iterable[str], *, role: str = "identifier") -> list[str]:
-    """Validate every name in ``values`` and return them as a list."""
-    return [safe_identifier(value, role=role) for value in values]
-
-
 def safe_qualified_identifier(value: str, *, role: str = "identifier") -> str:
     """Validate a name that may carry its owner: ``object`` or ``owner.object``.
 

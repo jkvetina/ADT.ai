@@ -17,8 +17,7 @@ from __future__ import annotations
 
 # ruff: noqa: F401 - re-exports keep the pre-split import path working.
 import argparse
-from collections.abc import Callable, Sequence
-from datetime import datetime
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -32,15 +31,13 @@ from adt_ai.cli.constants import (
     QueryGateway,
     print_adt_header,
 )
-from adt_ai.cli.context import (
-    _config_search_paths,
-    _load_startup_context,
-    _print_connection_block,
-    _print_startup_debug,
-    _project_relative,
-    _repo_root,
-)
+from adt_ai.cli.context import _load_startup_context, _print_connection_block, _print_startup_debug
 from adt_ai.cli.gateways import build_gateway, cached_schema_gateway_factory
+from adt_ai.cli.patch_deploy_baseline import (
+    advance_baseline,
+    hash_built,
+    print_another_database,
+)
 from adt_ai.cli.patch_deploy_render import (
     ConsoleDeployReporter,
     _print_apex_notes,
@@ -50,23 +47,22 @@ from adt_ai.cli.patch_deploy_render import (
     _print_view_mismatches,
     print_deploy_patch_contents,
 )
-from adt_ai.cli.patch_hash_mode import BASELINE_STAMP_FORMAT, print_baseline_stats
+from adt_ai.cli.patch_inputs import deploying_account
 from adt_ai.cli.patch_preview_render import (
     _ignored_create_arguments,
     patch_scan_commits,
 )
-from adt_ai.cli.patch_revert_render import print_apex_reverts
+from adt_ai.cli.patch_revert_render import print_apex_readbacks, print_apex_reverts
 from adt_ai.cli.patch_validate_render import PATCH_VERIFYING_HEADER, PatchValidateReporter
+from adt_ai.patch.apex_file_drift import CHECKING_HEADER
 from adt_ai.patch.apex_import import resolve_target
 from adt_ai.patch.apex_validate import ApexlangValidation, check_deploy_trees
-from adt_ai.patch.baseline_advance import merge_landed_files
-from adt_ai.patch.hashes import read_baseline
+from adt_ai.patch.baseline_identity import combine_identities, read_identity
 from adt_ai.patch.models import DeploymentResult
 from adt_ai.shared.connections import Connection
 from adt_ai.shared.diff_tables import drop_diff_tables
 from adt_ai.shared.error_screen import exit_code_for, print_adt_error
 from adt_ai.shared.file_list import print_file_rows
-from adt_ai.shared.identity import commit_account, load_identity
 
 
 def run_patch_deploy(
@@ -139,6 +135,8 @@ def run_patch_deploy(
     # The diff-table sweep travels with this call since ADT #670: its read has
     # to happen under an open connection header, so it is the block that runs
     # it. The receipt still prints between the last block and `DEPLOYING PATCH:`.
+    # A hash-built patch reads the database's identity there too (ADT #1142).
+    identities: list[Any] | None = [] if hash_built(workspace, config, ref) else None
     deploy_gateway_factory = _patch_print_connection_block(
         workspace,
         config,
@@ -148,7 +146,10 @@ def run_patch_deploy(
         dev_gateway_factory= dev_gateway_factory,
         connection_provider= connection_provider,
         debug              = args.debug,
+        identities         = identities,
     )
+    identity = combine_identities(identities or [])
+    print_another_database(root, config, args.target, identity)
     if args.debug:
         _print_startup_debug(_load_startup_context(args))
     def table_sections(results: list[DeploymentResult], views: Any, invalid: Any) -> None:
@@ -161,6 +162,7 @@ def run_patch_deploy(
     reporter = ConsoleDeployReporter(
         folder      = _resolved_folder_name(workspace, config, ref),
         scan_rows   = PatchValidateReporter(debug=args.debug, header=PATCH_VERIFYING_HEADER),
+        file_rows   = PatchValidateReporter(debug=args.debug, header=CHECKING_HEADER),
         after_table = table_sections,
     )
     result = workspace.deploy_patch(
@@ -186,10 +188,7 @@ def run_patch_deploy(
         # Who a retargeted import is stamped as (ADT #682). Resolved here for
         # the reason `-app` is, and because `-config-dir` is only known at this
         # edge; `patch/apex_import.build_import_script` owns what it writes.
-        apex_account       = commit_account(
-            load_identity(_config_search_paths(args.config_dir, root, _repo_root())),
-            root,
-        ),
+        apex_account       = deploying_account(args, root),
         # The compile gate (ADT #964), ahead of `init`; a tree the `-create`
         # half of this run passed is not compiled again.
         validation         = validation,
@@ -198,6 +197,7 @@ def run_patch_deploy(
     # What the run did about each application that failed its scan (`#963`),
     # right under the verification section that names the failure.
     print_apex_reverts(result.apex_scans, result.apex_backups, result.apex_reverts)
+    print_apex_readbacks(result.apex_readbacks)  # ADT #1139
     _print_apex_notes(result.apex_notes)
     json_findings.patch_deployed(result)  # ADT #1070, -json only
     advance_baseline(
@@ -206,6 +206,7 @@ def run_patch_deploy(
         results = result.results,
         scans   = result.apex_scans,
         reverts = result.apex_reverts,
+        identity= identity,
     )
     print()
     return 1 if result.status == "ERROR" else 0
@@ -214,72 +215,6 @@ def run_patch_deploy(
 # `_print_apex_notes` lives in `patch_deploy_render.py` with every other
 # deploy-result printer (`#676`). This module opens databases; formatting a
 # finished result is the other one's job.
-
-
-def advance_baseline(
-    root: Path,
-    config: dict[str, object],
-    args: argparse.Namespace,
-    workspace: PatchWorkspace,
-    *,
-    ref: str | None,
-    results: list[DeploymentResult],
-    scans: Sequence[Any] = (),
-    reverts: Sequence[Any] = (),
-) -> None:
-    """Record what this deploy actually landed, for a hash-built patch (ADT #447).
-
-    Three rules, and each one is a way the baseline could otherwise start lying:
-
-    * **Only a hash-built patch advances anything.** The marker is the folder's
-      own `hashes.log`, which only `-create -hash` writes, so a commit-built
-      patch is untouched. Jan, 2026-08-21: *"For normal patches you dont touch
-      it. User should not be mixing these modes."*
-    * **Only the files that patch shipped move**, so work done between `-create`
-      and `-deploy` stays pending instead of being recorded as deployed.
-    * **Only the files whose own step SUCCEEDED**: a database file's install
-      script, and for an APEXlang file the import that landed its application in
-      place and was neither reverted nor failed by the scan (``scans``,
-      ``reverts``, ADT #923). `patch/baseline_advance.py` owns the rules and the
-      write; this owns when they run and what the console says.
-    """
-    try:
-        folder, _plan = workspace.deployment_plan(config, ref=ref)
-    except PatchError:
-        return
-    merged = merge_landed_files(
-        root,
-        config,
-        folder.path,
-        results,
-        target_env = args.target or "-",
-        stamp      = datetime.now().strftime(BASELINE_STAMP_FORMAT),
-        scans      = scans,
-        reverts    = reverts,
-    )
-    if merged is None:
-        return
-    path, advanced, removed = merged
-    total = len(read_baseline(path))
-    print_adt_header("UPDATING BASELINE:")
-    # One row, and flat: a baseline file is named rather than listed, so there is
-    # nothing for a folder line to group (ADT #504). Through the shared renderer
-    # all the same, so the dash and the indent have one home.
-    print_file_rows([_project_relative(path, root)], nested=False)
-    # `ADVANCED` is the files whose hash actually moved; everything else in the
-    # baseline is untouched by design, and saying so is what makes the number
-    # readable rather than a riddle beside the header (`#453`). `REMOVED` is
-    # the deletions this deploy landed, which left the baseline (`#983`); they
-    # are no longer in `TOTAL`, so `UNCHANGED` is counted without them.
-    print_baseline_stats(
-        {
-            "ADVANCED" : advanced,
-            "REMOVED"  : removed,
-            "UNCHANGED": total - advanced,
-            "TOTAL"    : total,
-        },
-        total = total,
-    )
 
 
 def _resolved_folder_name(
@@ -490,6 +425,7 @@ def _patch_print_connection_block(
     dev_gateway_factory: GatewayFactory | None = None,
     connection_provider: Callable[[str], object | None],
     debug: bool,
+    identities: list[Any] | None = None,
 ) -> GatewayFactory:
     """Print the standard CONNECTING TO block per deploy-plan schema.
 
@@ -523,6 +459,12 @@ def _patch_print_connection_block(
         return cached_factory
 
     dropped: list[str] = []
+
+    def before_versions(schema: str) -> None:
+        _sweep_diff_tables(sweep_factory, schema, dropped)
+        if identities is not None:
+            identities.append(read_identity(cached_factory(schema), schema))
+
     for schema in sorted({item.schema for item in plan}):
         _print_connection_block(
             cached_factory(schema),
@@ -530,7 +472,7 @@ def _patch_print_connection_block(
             schema          = schema,
             environment     = target_env,
             debug           = debug,
-            before_versions = partial(_sweep_diff_tables, sweep_factory, schema, dropped),
+            before_versions = partial(before_versions, schema),
         )
     _print_dropped_diff_tables(dropped)
     return cached_factory

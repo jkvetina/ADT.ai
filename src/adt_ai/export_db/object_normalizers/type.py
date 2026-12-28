@@ -21,5 +21,5 @@ def _normalize_type_with_drop(
     *,
     drop_clause: str,
 ) -> list[str]:
-    object_name = qualified(context.object_name.upper(), context)
+    object_name = qualified(context.drop_name, context)
     return _drop_create_wrap(lines, f"DROP {drop_clause} {object_name}")

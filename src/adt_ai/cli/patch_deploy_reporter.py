@@ -35,6 +35,7 @@ from adt_ai.cli.patch_deploy_layout import (
 )
 from adt_ai.patch.apex_app_lock import PageLock
 from adt_ai.patch.apex_deploy import BUILDING_APP_ROW
+from adt_ai.patch.apex_file_drift import PASSED_HEADER, passed_drift_lines
 from adt_ai.patch.apex_release import ReleaseDrift
 from adt_ai.patch.models import DeploymentPlanItem, DeploymentResult
 from adt_ai.shared.streamed_table import ERASE_TO_END_OF_LINE, StreamedTable
@@ -119,6 +120,7 @@ class ConsoleDeployReporter:
         folder: str = "",
         *,
         scan_rows: Any = None,
+        file_rows: Any = None,
         after_table: Callable[..., None] | None = None,
     ) -> None:
         # The resolved patch folder, appended to the section header (ADT #443).
@@ -134,6 +136,9 @@ class ConsoleDeployReporter:
         # (the `validate` row reporter under `VERIFYING APPLICATIONS:`), and
         # `after_table` prints the table's own sections before that one opens.
         self.scan_rows = scan_rows
+        # ADT #1138: the export a drift judged per file waits on, one row per
+        # application under `CHECKING YOUR FILES ON THE TARGET:` (Jan's pick).
+        self.file_rows = file_rows
         self._after_table = after_table
         self._live = live
         self._table: StreamedTable | None = None
@@ -179,6 +184,19 @@ class ConsoleDeployReporter:
                 for lock in locks
             ]
         )
+
+    def drifts_passed(self, items: Sequence[Any]) -> None:
+        """Applications that moved outside the files this deploy imports (ADT #1138).
+
+        Jan's pick, 2026-12-10: a warning before the table, shaped like the
+        page-lock one above it, naming who moved the application and when. The
+        deploy runs on, so the runner calls this only when there are rows.
+        """
+        for item in items:
+            print_adt_header(PASSED_HEADER.format(app_id=item.target_id))
+            for line in passed_drift_lines(item.signatures):
+                print(line)
+            print()
 
     def apex_releases(self, drifts: Sequence[ReleaseDrift]) -> None:
         """Trees exported on an older APEX than this target runs (ADT #1064).

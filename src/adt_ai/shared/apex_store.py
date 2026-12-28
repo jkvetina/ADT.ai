@@ -34,6 +34,7 @@ from __future__ import annotations
 import contextlib
 import sqlite3
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -58,7 +59,7 @@ LEGACY_APEX_FILES: tuple[str, ...] = (
 #: The `recent.yaml` key whose watermarks belong here.
 RECENT_MODULE = "export_apex"
 
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "9"
 
 _RETIRED = ("workspace_id",)
 
@@ -71,6 +72,9 @@ _RETIRED = ("workspace_id",)
 #: taken from.
 #: Version 6 to 7 (ADT #1062): `applications` loses every column it no longer
 #: declares, which is the ref the removed export mirror recorded.
+#: Version 7 to 8 (ADT #1138): `tree_files` is added, which the schema script
+#: creates on its own, so the step only moves the version.
+#: Version 8 to 9 (ADT #1147): `deployed_files` is added the same way.
 MIGRATIONS: tuple[Migration, ...] = (
     Migration("1", "2", lambda connection: connection.executescript(queries.APEX_STORE_LIFT_1)),
     Migration("2", "3", lambda connection: connection.executescript(queries.APEX_STORE_LIFT_2)),
@@ -78,6 +82,8 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration("4", "5", lambda connection: connection.executescript(queries.APEX_STORE_LIFT_4)),
     Migration("5", "6", lambda connection: connection.executescript(queries.APEX_STORE_LIFT_5)),
     Migration("6", "7", lambda connection: _drop_undeclared_columns(connection)),
+    Migration("7", "8", lambda _connection: None),
+    Migration("8", "9", lambda _connection: None),
 )
 
 #: The application columns, in the order a row is written and read back. This
@@ -96,6 +102,16 @@ APPLICATION_FIELDS: tuple[str, ...] = (
     "base_commit",
     "checksum_env",
 )
+
+
+@dataclass(frozen=True)
+class DeployedFile:
+    """One file this checkout deployed onto an application's own id (ADT #1147)."""
+
+    path : str
+    hash : str
+    by   : str
+    at   : str
 
 
 def _drop_undeclared_columns(connection: sqlite3.Connection) -> None:
@@ -248,6 +264,61 @@ class ApexStore:
         with self.connection:
             self.connection.execute(
                 queries.APEX_MERGE_BASE_UPSERT, (key, str(base_commit or ""))
+            )
+
+    # -- per-file versions (ADT #1138) -------------------------------------
+
+    def file_hashes(self, app_id: Any) -> dict[str, str]:
+        """``{tree path: hash}`` of the version each APEXlang file was last recorded at."""
+        key = _app_key(app_id)
+        if key is None:
+            return {}
+        rows = self.connection.execute(queries.APEX_TREE_FILES_QUERY, (key,))
+        return {row["path"]: row["hash"] for row in rows}
+
+    def store_file_hashes(
+        self, app_id: Any, hashes: Mapping[str, str], *, replace: bool = False
+    ) -> None:
+        """Record the version of each file in ``hashes``; ``replace`` drops the rest.
+
+        An export writes the whole tree, so it replaces the application's set and
+        a page APEX no longer holds loses its row. A readback confirms only the
+        files it imported, so it merges.
+        """
+        key = _app_key(app_id)
+        if key is None:
+            return
+        with self.connection:
+            if replace:
+                self.connection.execute(queries.APEX_TREE_FILES_CLEAR, (key,))
+            self.connection.executemany(
+                queries.APEX_TREE_FILE_UPSERT,
+                [(key, str(path), str(value)) for path, value in hashes.items()],
+            )
+
+    # -- this checkout's own deploys (ADT #1147) ---------------------------
+
+    def deployed_files(self, app_id: Any, *, since: str = "") -> tuple[DeployedFile, ...]:
+        """What this checkout deployed onto ``app_id`` from ``since`` on, oldest first."""
+        key = _app_key(app_id)
+        rows = self.connection.execute(queries.APEX_DEPLOYED_FILES_QUERY, (key, since))
+        return tuple(
+            DeployedFile(row["path"], row["hash"], row["deployed_by"], row["deployed_at"])
+            for row in rows
+        )
+
+    def store_deployed_files(
+        self, app_id: Any, hashes: Mapping[str, str], *, by: str, at: str
+    ) -> None:
+        """Record one deploy's files, dropping the deploys the last export took in."""
+        key = _app_key(app_id)
+        if key is None:
+            return
+        with self.connection:
+            self.connection.execute(queries.APEX_DEPLOYED_FILES_PRUNE, (key, key))
+            self.connection.executemany(
+                queries.APEX_DEPLOYED_FILE_UPSERT,
+                [(key, str(path), str(value), by, at) for path, value in hashes.items()],
             )
 
     # -- developers --------------------------------------------------------

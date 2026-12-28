@@ -11,8 +11,8 @@ What it compares is picked by one flag, and each mode has a page of its own:
 | Mode | Compares |
 | --- | --- |
 | [objects](diff_db.md) | The database objects and grants, and leaves a SQLcl DIFF artifact behind. The default, with no mode flag. |
-| `-rest` | The REST modules, privileges and roles the two schemas publish. |
-| `-data` | The rows of the tables `export_data` exports, matched on their keys. |
+| [`-rest`](diff_rest.md) | The REST modules, privileges and roles the two schemas publish. |
+| [`-data`](diff_data.md) | The rows of the tables `export_data` exports, matched on their keys. |
 | [`-apex`](diff_apex.md) | The APEX applications, their static files and the workspace's static files. |
 
 <br>
@@ -69,7 +69,7 @@ git diff
 
 ## Output
 
-Every mode opens the same way: a connection block per side, then the comparison crawling under its own row. What differs follows, in the tables of the mode that ran, shown on [diff_db.md](diff_db.md#output), diff_rest.md, diff_data.md and [diff_apex.md](diff_apex.md#output).
+Every mode opens the same way: a connection block per side, then the comparison crawling under its own row. What differs follows, in the tables of the mode that ran, shown on [diff_db.md](diff_db.md#output), [diff_rest.md](diff_rest.md#output), [diff_data.md](diff_data.md#output) and [diff_apex.md](diff_apex.md#output).
 
 ```text
 APEX DEPLOYMENT TOOL - DIFF
@@ -179,12 +179,12 @@ What a run can actually save is export time, which is what `-name` and `-type` n
 | `-source`, `--source` | No | connection default environment | Source connection environment. |
 | `-target`, `--target` | No | required | Target connection environment. |
 | `-target-schema`, `--target-schema` | No | `-schema` | Target schema, for the case where the two sides are spelled differently. |
-| `-out`, `--out` | No | `<root>/config/diff` | Output folder for the SQLcl DIFF artifact, or a `.zip` path naming the artifact itself. With `-data`, the file every differing row is written to untrimmed; see diff_data.md. |
+| `-out`, `--out` | No | `<root>/config/diff` | Output folder for the SQLcl DIFF artifact, or a `.zip` path naming the artifact itself. With `-data`, the file every differing row is written to untrimmed; see [diff_data.md](diff_data.md#the-untrimmed-file). |
 | `-type`, `--type` | Yes | all | Object type pattern(s) to compare; narrows the export and the screen. Comma- or space-separated, `%` wildcards. |
 | `-name`, `--name` | Yes | all | Object name pattern(s) to compare; narrows the export and the screen. Comma- or space-separated, `%` wildcards. |
 | `-verbose`, `--verbose` | No | off | List every changed object under `CHANGED OBJECTS:` and `CHANGED GRANTS:`, uncapped unless `-limit` caps it. With `-data`, one block per table of its differing rows and values; with `-apex`, one section per changed page under the summaries. |
-| `-rest`, `--rest` | No | off | Compare the REST modules, privileges and roles both schemas publish instead of the schema objects. See diff_rest.md. |
-| `-data`, `--data` | No | off | Compare the rows of the tables `export_data` exports instead of the schema objects, each table and column under its exact name. See diff_data.md. |
+| `-rest`, `--rest` | No | off | Compare the REST modules, privileges and roles both schemas publish instead of the schema objects. See [diff_rest.md](diff_rest.md). |
+| `-data`, `--data` | No | off | Compare the rows of the tables `export_data` exports instead of the schema objects, each table and column under its exact name. See [diff_data.md](diff_data.md). |
 | `-apex`, `--apex` | No | off | Compare the APEX applications and static files both schemas own instead of the schema objects. See [diff_apex.md](diff_apex.md). |
 | `-app`, `--app` | Yes | connection `apex.app` | With `-apex`, application id(s) or `MIN-MAX` / `MIN+` ranges to compare, on both sides. |
 | `-target-app`, `--target-app` | No | the `-app` id | With `-apex` and one `-app` id, the target's application to compare it with, such as a working copy. See [diff_apex.md](diff_apex.md#a-working-copy-with--target-app). |

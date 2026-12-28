@@ -7,36 +7,6 @@ INVALID_OBJECTS_QUERY = "SELECT object_type, object_name FROM user_objects WHERE
 # one block `export_apex` records the checksum through too (ADT #962). It
 # detaches any APEX session first, as `APEX_SET_BUILD_STATUS_BLOCK` below does.
 
-# Who last moved a live application, and when (ADT #925), so a drift refusal
-# can name the person whose work the developer is about to merge. The newer of
-# the application row and its newest page, because neither alone is the answer.
-# Measured on SANDBOX app 100 (APEX 26.1.0, 2026-09-23): a build-status write
-# stamps the APPLICATION row and moves no page, while a Builder save lands on
-# the page it edited. A page wins a tie, since it says where the change is.
-#
-# An import leaves both columns empty on every row, so no rows is the ordinary
-# answer for an application nobody has touched since it was imported.
-#
-# `db_now` rides along because APEX's dates are the DATABASE's clock, and the
-# refusal prints them beside the export time, which is the developer's clock.
-# Measured on the local container: UTC against a +02:00 laptop, so a change made
-# before the export read two hours after it until the offset was applied.
-APEX_LAST_CHANGE_QUERY = """
-SELECT page_id, changed_by,
-       TO_CHAR(changed_on, 'YYYY-MM-DD HH24:MI:SS') AS changed_on,
-       TO_CHAR(SYSDATE,    'YYYY-MM-DD HH24:MI:SS') AS db_now
-FROM  (SELECT NULL AS page_id, last_updated_by AS changed_by, last_updated_on AS changed_on
-       FROM   apex_applications
-       WHERE  application_id = :app_id
-       UNION ALL
-       SELECT page_id, last_updated_by, last_updated_on
-       FROM   apex_application_pages
-       WHERE  application_id = :app_id)
-WHERE  changed_on IS NOT NULL
-ORDER  BY changed_on DESC, page_id NULLS LAST
-FETCH  FIRST 1 ROWS ONLY
-""".strip()
-
 # The build status `-app` reads off a live application before it locks one (ADT
 # #726). `APEX_APPLICATIONS` rather than `APEX_APPLICATION_ADMIN.GET_BUILD_STATUS`,
 # and the choice is the version floor: the view is as old as APEX and the deploy

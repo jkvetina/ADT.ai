@@ -69,7 +69,7 @@ The checkout's private `.git/info/exclude` keeps those links out of git without 
 
 So [`validate`](validate.md) and [`patch -deploy -app`](patch_import.md) read the folder on disk rather than a copy of it. Run `-files` alongside `-apexlang`, or `-all`, so the payloads exist to link.
 
-The loop from export to promotion is on apex_round_trip.md.
+The loop from export to promotion is on [apex_round_trip.md](apex_round_trip.md).
 
 <br>
 

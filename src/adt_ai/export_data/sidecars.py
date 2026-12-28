@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -28,6 +28,7 @@ from adt_ai.export_data.inventory import DataColumn
 from adt_ai.export_data.lob_update_scripts import write_lob_update_script
 from adt_ai.shared import text_files
 from adt_ai.shared.row_values import row_value
+from adt_ai.shared.safe_paths import UnsafePathError
 from adt_ai.shared.written_files import SameFile, WrittenFiles
 
 SIDE_CAR_DATA_TYPES = {
@@ -97,6 +98,8 @@ def _write_sidecar_values(
     claimed_row_keys: dict[str, str],
     sql_table_name: str | None = None,
     column_types: Mapping[str, str] | None = None,
+    row_key: str | None = None,
+    column_parts: Mapping[str, str] | None = None,
 ) -> list[str]:
     """`sql_table_name` is how the generated UPDATE names the table.
 
@@ -108,9 +111,15 @@ def _write_sidecar_values(
 
     `column_types` is the table's inventory, exact name to Oracle type, and
     it types the key the UPDATE finds its row by (`#923`).
+
+    `row_key` and `column_parts` are the names `sidecar_row_keys` and
+    `sidecar_column_parts` settled for the whole table before its first file
+    (`#1134`); without them the row is named here and a column by its name.
     """
     folder_created = False
-    row_key = _sidecar_row_key(row, key_columns, row_number, claimed_row_keys)
+    if row_key is None:
+        row_key = _sidecar_row_key(row, key_columns, row_number, claimed_row_keys)
+    parts = column_parts or {}
     update_scripts: list[str] = []
     for column in sidecar_columns:
         value = row_value(row, column.name)
@@ -124,7 +133,8 @@ def _write_sidecar_values(
         extension = _sidecar_extension(column)
         if extension is None:
             continue
-        file_path = folder / f"{row_key}.{column.name.lower()}.{extension}"
+        column_part = parts.get(column.name, column.name.lower())
+        file_path = folder / f"{row_key}.{column_part}.{extension}"
         # Raw LOB payload, byte-faithful: the bytes go down exactly as stored,
         # so the sidecar mirrors the value independently of `file_crlf`. Through
         # the shared byte writer since `#593`, which adds the unchanged-skip and
@@ -143,6 +153,7 @@ def _write_sidecar_values(
             column       = column,
             payload      = payload,
             column_types = column_types,
+            column_part  = column_part,
         )
         if update_script:
             update_scripts.append(update_script)
@@ -272,17 +283,95 @@ def _sidecar_row_key(
     """
     if not key_columns:
         return f"row_{row_number:06d}"
-    raw = "__".join(str(row_value(row, column)) for column in key_columns)
+    values = [row_value(row, column) for column in key_columns]
+    raw = "__".join(str(value) for value in values)
+    # `raw` joins on a separator a value may hold, so (`A__B`, `C`) and
+    # (`A`, `B__C`) read as one key there (`#1134`). The ledger tells rows apart
+    # by `identity`, which keeps each value whole; `raw` still names the digest
+    # a collision earned before, so no file that already had a name changes it.
+    identity = _row_identity(values)
     # Every part is non-empty (`_sidecar_name_part` falls back to "null"/"value"),
     # so a non-empty key column list always folds to a usable stem.
-    folded = "__".join(
-        _sidecar_name_part(row_value(row, column))
-        for column in key_columns
+    folded = "__".join(_sidecar_name_part(value) for value in values)
+    for candidate in (
+        folded,
+        f"{folded}__{_raw_key_digest(raw)}",
+        f"{folded}__{hashlib.sha256(identity.encode('utf-8')).hexdigest()}",
+    ):
+        if claimed.setdefault(candidate.casefold(), identity) == identity:
+            return candidate
+    raise UnsafePathError(
+        f"Data export would write one LOB file for two rows: the key {raw!r} has no "
+        "name of its own; no data files were written."
     )
-    owner = claimed.setdefault(folded.casefold(), raw)
-    if owner == raw:
-        return folded
-    return f"{folded}__{_raw_key_digest(raw)}"
+
+
+def sidecar_row_keys(
+    table_name: str,
+    rows: Sequence[Mapping[str, Any]],
+    key_columns: list[str],
+) -> list[str]:
+    """Every row's filename stem, decided before any of them is written (`#1134`).
+
+    Raises when two rows carry one key: no file name tells them apart, and the
+    UPDATE each script runs would find both rows.
+    """
+    claimed: dict[str, str] = {}
+    seen: set[str] = set()
+    stems: list[str] = []
+    for row_number, row in enumerate(rows, start=1):
+        if key_columns:
+            identity = _row_identity([row_value(row, column) for column in key_columns])
+            if identity in seen:
+                raise UnsafePathError(
+                    f"Data export would write one LOB file for two rows of {table_name}: "
+                    f"both carry the key {identity} in {', '.join(key_columns)}; "
+                    "no data files were written."
+                )
+            seen.add(identity)
+        try:
+            stems.append(_sidecar_row_key(dict(row), key_columns, row_number, claimed))
+        except UnsafePathError as error:
+            raise UnsafePathError(f"{table_name}: {error}") from error
+    return stems
+
+
+def sidecar_column_parts(table_name: str, columns: Sequence[DataColumn]) -> dict[str, str]:
+    """Each LOB column's part of a file name, one per column (`#1134`).
+
+    The part is the lower-cased name, so `"Doc"` and `DOC` both took `doc` and
+    shared every file. Within such a group the name sorting first keeps the plain
+    part, which is the ordinary upper-case one when there is one, and the others
+    add a digest of their exact name; a column whose lower-cased name is its own
+    keeps it as before.
+    """
+    groups: dict[str, list[str]] = {}
+    for column in columns:
+        groups.setdefault(column.name.casefold(), []).append(column.name)
+    parts: dict[str, str] = {}
+    claimed: set[str] = set()
+    for names in groups.values():
+        for index, name in enumerate(sorted(names)):
+            part = name.lower()
+            if index:
+                part = f"{part}__{hashlib.sha256(name.encode('utf-8')).hexdigest()[:8]}"
+            if part.casefold() in claimed:
+                raise UnsafePathError(
+                    f"Data export would write one LOB file for two columns of {table_name}: "
+                    f"{name} has no name of its own; no data files were written."
+                )
+            claimed.add(part.casefold())
+            parts[name] = part
+    return parts
+
+
+def _row_identity(values: Sequence[Any]) -> str:
+    """The key values, each kept whole: JSON, so no value can pass for two."""
+    return json.dumps(
+        [bytes(value).hex().upper() if isinstance(value, bytes | bytearray | memoryview)
+         else None if value is None else str(value) for value in values],
+        ensure_ascii=False,
+    )
 
 
 def _raw_key_digest(raw: str) -> str:

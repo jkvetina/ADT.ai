@@ -46,6 +46,12 @@ from pathlib import Path
 from typing import Any
 
 from adt_ai.patch.apex_deploy import BUILDING_APP_ROW
+from adt_ai.patch.baseline_identity import (
+    DatabaseIdentity,
+    advanced_identity,
+    identity_header_lines,
+    read_baseline_identity,
+)
 from adt_ai.patch.baseline_tables import working_tree_tables, write_baseline_tables
 from adt_ai.patch.hashes import (
     merge_into_baseline,
@@ -67,6 +73,7 @@ def merge_landed_files(
     stamp      : str,
     scans      : Iterable[Any] = (),
     reverts    : Iterable[Any] = (),
+    identity   : DatabaseIdentity | None = None,
 ) -> tuple[Path, int, int] | None:
     """Merge what the patch in ``folder`` landed into ``target_env``'s baseline.
 
@@ -75,6 +82,9 @@ def merge_landed_files(
     patch carries no `hashes.log` (Jan, 2026-08-21: *"For normal patches you
     dont touch it."*), and a run that landed none of the files it carried has
     nothing to record.
+
+    ``identity`` is the database this deploy read (ADT #1142): a baseline with
+    none adopts it, a mismatched one keeps its own (`advanced_identity`).
     """
     shipped, commits = read_patch_hashes(folder)
     deleted = read_patch_deletions(folder)
@@ -96,6 +106,9 @@ def merge_landed_files(
         target_env = target_env,
         stamp      = stamp,
         removed    = removing,
+        identity_lines = identity_header_lines(
+            advanced_identity(read_baseline_identity(path), identity)
+        ),
     )
     # The tables this deploy landed move with their lines (ADT #857), read off
     # the working tree only where it still holds the bytes that shipped. The

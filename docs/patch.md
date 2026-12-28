@@ -179,7 +179,7 @@ Bash and PowerShell read a word starting with `#` as a comment and pass a bare `
 
 Every import stamps its landing with the deployer and time: `-app <id>` stamps `<id>`, a bare `-app` each application's own id.
 
-Both modes, the stale export refusal and the retarget rules are on [patch_app.md](patch_app.md). The import's staging, stamp, signatures and refusals are on [patch_import.md](patch_import.md), and the loop around it on apex_round_trip.md.
+Both modes, the stale export refusal and the retarget rules are on [patch_app.md](patch_app.md). The import's staging, stamp, signatures and refusals are on [patch_import.md](patch_import.md), and the loop around it on [apex_round_trip.md](apex_round_trip.md).
 
 `-deploy -app`'s drift check is measured against the target as it stood just before the lock, not after: setting build status moves the application's own export checksum, so a deploy-in-place no longer refuses on drift a post-lock reading would have invented. See [patch_verify.md](patch_verify.md#holding-the-application-shut-deploy_build_status) for the measurement.
 

@@ -12,6 +12,8 @@ The shipped `config/config.yaml` comments every key it carries, so that file is 
 
 Config defaults load from the shipped ADT.ai `config/` folder first, then the project's own config overlays them, so a project always wins over a global default. The project's config is `<root>/config/` and then `<root>/`, unless `-config-dir` is given, which replaces both with the folders it names rather than adding to them. `STARTUP.sql` resolves the same way.
 
+A `config.yaml` is a YAML mapping. An empty file loads as an empty one; any other document that is not a mapping, `[]`, `false`, `0` or `''` included, stops the command with `CONFIG FILE IS NOT A YAML MAPPING` and the file's path. `doctor`, and `validate` without `-scan`, run as if there were no config instead.
+
 Connection files resolve by **first match wins**. ADT.ai loads the first candidate that exists and merges no layers. The order, where the folder is the `<root>` directory's own name:
 
 1. Paths configured through `connections.path`, `connections_path` or `connections_dir`, then explicit `-config-dir` folders. Searched first when set.

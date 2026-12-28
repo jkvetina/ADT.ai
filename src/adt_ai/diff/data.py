@@ -46,20 +46,19 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from decimal import Decimal
+from itertools import zip_longest
 from typing import Any
 
 from adt_ai.diff.inventory import CHANGED, EXTRA, MISSING, STATUS_ORDER
 from adt_ai.export_data.inventory import DataColumn, DataDiscovery, DataTable
-from adt_ai.export_data.runner import (
-    _csv_cell,
-    _ignored_columns,
-    _key_columns,
-)
+from adt_ai.export_data.runner import _csv_cell
 from adt_ai.export_data.sidecars import _is_sidecar_column, _sidecar_payload
+from adt_ai.export_data.table_keys import _ignored_columns, _key_columns
 from adt_ai.export_data.where_filter import _where_filter
 from adt_ai.shared.db import QueryGateway
 from adt_ai.shared.row_values import row_value
@@ -290,6 +289,10 @@ def _catalog(side: DataSide, names: Sequence[str]) -> dict[str, list[DataColumn]
 #: rendered cells, and its compared values as rendered cells.
 _Row = tuple[tuple[Any, ...], tuple[Any, ...], tuple[Any, ...]]
 
+#: One side's rows by key: the key's place in key order, and the compared values
+#: of every row it holds, in the order they were read.
+_Keyed = OrderedDict[tuple[Any, ...], tuple[tuple[Any, ...], list[tuple[Any, ...]]]]
+
 
 class _Reader:
     """One side of one table, read whole or in key-ordered pages."""
@@ -401,33 +404,73 @@ def _compare_all(
     target: list[_Row],
     limit: int | None,
 ) -> TableDiff:
-    """Both sides read whole: every key matched, then listed in key order."""
-    if plan.key:
-        left = {key: (order, values) for order, key, values in source}
-        right = {key: (order, values) for order, key, values in target}
-    else:
-        left = _bag(source)
-        right = _bag(target)
+    """Both sides read whole: every key matched, then listed in key order.
+
+    A key one side holds twice keeps both rows (`#1131`); `_differing` says how
+    the rows of one key meet.
+    """
     found: list[tuple[tuple[Any, ...], RowDiff]] = []
-    for key in set(left) | set(right):
-        mine, theirs = left.get(key), right.get(key)
-        order = (mine or theirs or ((), ()))[0]
-        if theirs is None:
-            status = MISSING
-        elif mine is None:
-            status = EXTRA
-        elif mine[1] != theirs[1]:
-            status = CHANGED
-        else:
-            continue
-        found.append((order, _row_diff(
-            plan, key, status,
-            mine[1] if mine else None,
-            theirs[1] if theirs else None,
-        )))
+    if plan.key:
+        left, right = _keyed(source), _keyed(target)
+        for key in set(left) | set(right):
+            order, mine = left.get(key, ((), []))
+            theirs_order, theirs = right.get(key, ((), []))
+            found.extend(
+                ((*(order or theirs_order), count), row)
+                for count, row in enumerate(_differing(plan, key, mine, theirs))
+            )
+    else:
+        ours, others = _bag(source), _bag(target)
+        for ident in set(ours) ^ set(others):
+            status, (order, values) = (
+                (MISSING, ours[ident]) if ident in ours else (EXTRA, others[ident])
+            )
+            alone = (values, None) if status == MISSING else (None, values)
+            found.append((order, _row_diff(plan, ident, status, *alone)))
     found = _sorted(found)
     stopped = bool(limit) and len(found) > (limit or 0)
     return _table_diff(name, plan, [row for _, row in found][: limit or None], stopped)
+
+
+def _keyed(rows: list[_Row]) -> _Keyed:
+    """Every row under its key, so a key held twice keeps both."""
+    keyed: _Keyed = OrderedDict()
+    for order, key, values in rows:
+        keyed.setdefault(key, (order, []))[1].append(values)
+    return keyed
+
+
+def _differing(
+    plan   : ColumnPlan,
+    key    : tuple[Any, ...],
+    source : list[tuple[Any, ...]],
+    target : list[tuple[Any, ...]],
+) -> Iterator[RowDiff]:
+    """The differing rows of one key, which either side may hold more than once.
+
+    Equal rows meet first, whatever order the two databases returned them in
+    (`#1151`): `ORDER BY` the key leaves the rows of one key in no order at all.
+    What is left pairs up as `CHANGED`, and a row with no partner is `MISSING`
+    or `EXTRA` under its own key rather than folded into its twin (`#1131`).
+    """
+    if source == target:
+        return
+    shared = Counter(source) & Counter(target)
+    for mine, theirs in zip_longest(_beyond(source, shared), _beyond(target, shared)):
+        status = EXTRA if mine is None else MISSING if theirs is None else CHANGED
+        yield _row_diff(plan, key, status, mine, theirs)
+
+
+def _beyond(
+    rows: list[tuple[Any, ...]], shared: Mapping[tuple[Any, ...], int]
+) -> Iterator[tuple[Any, ...]]:
+    """`rows` without the copies both sides hold, in the order they were read."""
+    left = Counter(shared)
+    for values in rows:
+        if left[values]:
+            left[values] -= 1
+        else:
+            yield values
 
 
 def _bag(rows: list[_Row]) -> dict[tuple[Any, ...], tuple[tuple[Any, ...], tuple[Any, ...]]]:
@@ -459,14 +502,21 @@ def _merge(
 ) -> TableDiff:
     """Both sides in key order, matched as they arrive, stopped at `limit` differences.
 
-    A row still unmatched is called `MISSING` or `EXTRA` once the other side
-    has read past its key, or has nothing left to read.
+    A key is compared once both sides have read past it, or have nothing left to
+    read, so every row it holds is in hand when `_differing` matches them.
     """
     streams = [source.rows() if source else iter(()), target.rows() if target else iter(())]
-    pending: list[dict[tuple[Any, ...], tuple[tuple[Any, ...], tuple[Any, ...]]]] = [{}, {}]
+    pending: tuple[_Keyed, _Keyed] = (OrderedDict(), OrderedDict())
     last: list[tuple[Any, ...] | None] = [None, None]
     done = [False, False]
     found: list[RowDiff] = []
+
+    def passed(order: tuple[Any, ...]) -> bool:
+        return all(
+            done[index] or (reached is not None and _before(order, reached))
+            for index, reached in enumerate(last)
+        )
+
     while len(found) < limit and not all(done):
         for index in (0, 1):
             if done[index]:
@@ -477,22 +527,13 @@ def _merge(
                 continue
             order, key, values = row
             last[index] = order
-            other = pending[1 - index]
-            if key in other:
-                _, other_values = other.pop(key)
-                if other_values != values:
-                    pair = (values, other_values) if index == 0 else (other_values, values)
-                    found.append(_row_diff(plan, key, CHANGED, *pair))
-            else:
-                pending[index][key] = (order, values)
-        for index, status in ((0, MISSING), (1, EXTRA)):
-            reached = last[1 - index]
-            for key, (order, values) in list(pending[index].items()):
-                if done[1 - index] or (reached is not None and _before(order, reached)):
-                    del pending[index][key]
-                    alone = (values, None) if index == 0 else (None, values)
-                    found.append(_row_diff(plan, key, status, *alone))
-    stopped = len(found) >= limit and not (all(done) and not any(pending))
+            pending[index].setdefault(key, (order, []))[1].append(values)
+        # Both sides arrive in key order, so the keys both have passed stand first.
+        for side in pending:
+            while side and passed(side[key := next(iter(side))][0]):
+                mine, theirs = (held.pop(key, ((), []))[1] for held in pending)
+                found.extend(_differing(plan, key, mine, theirs))
+    stopped = len(found) > limit or (len(found) == limit and (not all(done) or any(pending)))
     return _table_diff(name, plan, found[:limit], stopped)
 
 

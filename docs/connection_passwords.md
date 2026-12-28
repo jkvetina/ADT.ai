@@ -279,7 +279,7 @@ Exactly four places unwrap a value, and each hands it straight to a consumer tha
 
 - the driver's connect call;
 - the connect line of a generated SQLcl script, which named connections avoid entirely;
-- the Basic authorization header of a request to an `ords:` connection (connection_ords.md);
+- the Basic authorization header of a request to an `ords:` connection ([connection_ords.md](connection_ords.md));
 - the connection editor's single boundary immediately before encryption, key resolution or owner-only file writing.
 
 A contract test pins that list, so another unwrap fails the test suite rather than passing review.

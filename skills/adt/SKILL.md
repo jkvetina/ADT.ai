@@ -3,7 +3,7 @@ name: adt
 description: "Lean ADT.ai command router for Oracle/APEX work. Invoke only when the user explicitly asks an agent to use the ADT skill by name; never auto-load it for repository work, general discussion, development, review, command lookup, or incidental mentions of ADT."
 metadata:
   created: "2026-06-10"
-  updated: "2026-10-30 12:00"
+  updated: "2026-12-27 15:10"
   version: "2.6.0"
   tags: [oracle, apex, deployment, cli, database]
 ---
@@ -20,7 +20,7 @@ The executable is `adtai`; `adt` and `python -m adt_ai` are aliases. Run it from
 3. Preserve the user's environment, schema, application, branch, patch, and output scope. Never invent a deployment target or broaden a selector.
 4. Distinguish a preview/read from a write. If the requested action writes files, changes Git state, modifies connection data, or changes a database/APEX application, make that effect clear before running it.
 5. Run one understandable shell command at a time and return its meaningful output. Use `-debug` only when diagnosis needs resolved parameters and SQL.
-6. Add `-json` and read the one JSON object on stdout, never the screen: `exit_code` (`2` for what was typed, `1` for a runtime failure), `errors` (each refusal's code and headline), `diagnostics` (each finding with its file, line, object), `artifacts` (files written) and `result` (counts). Shape: docs/json.md.
+6. Add `-json` and read the one JSON object on stdout, never the screen: `exit_code` (`2` for what was typed, `1` for a runtime failure), `errors` (each refusal's code and headline), `diagnostics` (each finding with its file, line, object), `artifacts` (files written) and `result` (counts). Shape: [docs/json.md](../../docs/json.md).
 
 Do not preload every linked page. The repository's [documentation index](../../docs/README.md) owns the detailed behavior and full flag tables. Install, prerequisites, and machine repair belong to `adt-setup` or [SETUP.md](../../SETUP.md).
 
@@ -58,7 +58,7 @@ adtai discovery -sql "SELECT object_type, COUNT(*) FROM user_objects GROUP BY ob
 
 ## doctor: setup checks, updates, and project bootstrap
 
-Read [docs/doctor.md](../../docs/doctor.md). Bare `doctor` checks the machine. `-init`, `-update`, `-sqlcl`, `-force`, and `-sync` (requires `-init`) change the project or installed tools, so use them only when that change was requested. A project that exports APEXlang fails on a SQLcl older than 26.2.2; a prerequisite to repair, not an upgrade offer.
+Read [docs/doctor.md](../../docs/doctor.md). Bare `doctor` checks the machine. `-init`, `-update`, `-sqlcl`, `-force`, and `-sync` (requires `-init`) change the project or installed tools, so use them only when that change was requested. A SQLcl below what the project's APEXlang exports need fails it; a prerequisite to repair, not an upgrade offer.
 
 ```bash
 adtai doctor
@@ -141,7 +141,7 @@ adtai ut -name APP_% -gate 90
 
 ## validate: check exported APEXlang source
 
-Read [docs/validate.md](../../docs/validate.md). A file check needs no connection but writes into the export, hardlinking the sibling `files/` payloads into `apexlang/shared-components/static-files/`, ignored via `.git/info/exclude`. `-scan -app <id>` connects and reports live components that no longer compile and, on APEX 26.2+, every Static ID holding a Tab (26.2 will not save one), read-only, non-zero on findings; `-page` narrows the compile. A Tab prints as `\t`. `-codescan` scans the exports offline, records each tree's clean run in `config/internal/codescan.db` and fails only on new findings; `codescan_ignore` becomes a temporary dot-file in each scanned folder. After editing exported code, run `adtai validate -codescan -input <changed tree> -nobeep` and fix every new finding before landing. Round trip: docs/apex_round_trip.md.
+Read [docs/validate.md](../../docs/validate.md). A file check needs no connection but writes into the export, hardlinking the sibling `files/` payloads into `apexlang/shared-components/static-files/`, ignored via `.git/info/exclude`. `-scan -app <id>` connects and reports live components that no longer compile and, on APEX 26.2+, every Static ID holding a Tab (26.2 will not save one), read-only, non-zero on findings; `-page` narrows the compile. A Tab prints as `\t`. `-codescan` scans the exports offline, records each tree's clean run in `config/internal/codescan.db` and fails only on new findings; `codescan_ignore` becomes a temporary dot-file in each scanned folder. After editing exported code, run `adtai validate -codescan -input <changed tree> -nobeep` and fix every new finding before landing. Round trip: [docs/apex_round_trip.md](../../docs/apex_round_trip.md).
 
 ```bash
 adtai validate -app 100

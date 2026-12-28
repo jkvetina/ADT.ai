@@ -19,6 +19,11 @@ misname findings the baseline already holds.
 ADT #1023 adds `codescan_rules`, the rules a run reports, and one line under
 each new finding naming who changed its file last, read off the commit store
 `rebuild` keeps; no store, no line.
+
+ADT #1140 adds the known false positives (`validate/codescan_known.py`): such a
+finding prints where it would print anyway, with `KNOWN FALSE POSITIVE: SQLcl
+<release> on APEX <release>` under its message in place of the blame line, and
+fails the run under no `codescan_fail_on` (Jan's picks on the card).
 """
 
 from __future__ import annotations
@@ -35,7 +40,6 @@ from adt_ai.cli.commands_validate import (
     NOTHING_TO_VALIDATE_LEAD,
     ConsoleValidateReporter,
     _optional_config,
-    _print_messages,
     _print_refusal,
 )
 from adt_ai.cli.constants import print_adt_header
@@ -61,6 +65,7 @@ from adt_ai.validate.codescan import (
 )
 from adt_ai.validate.codescan_baseline import baseline, record
 from adt_ai.validate.codescan_blame import blame_line, last_changes
+from adt_ai.validate.codescan_known import known_false_positives, known_line
 from adt_ai.validate.codescan_report import EMPTY, UNRECOGNISED, Finding
 from adt_ai.validate.files import ValidateTarget
 from adt_ai.validate.report import MESSAGE_WIDTH, CompileMessage, message_lines
@@ -133,8 +138,10 @@ def run_codescan(
         if scan.outcome == EMPTY:
             notes.append(f"{label}: codescan read no files, export it again")
             continue
+        false = known_false_positives(scan.findings, outcome.target.path, scan.sqlcl)
         result = verdict(
             scan, baseline(root, label), fail_on, bom=bool(boms[label]), rules=rules,
+            false=false,
         )
         if result.comparison is not None:
             known += result.comparison.known
@@ -143,8 +150,9 @@ def run_codescan(
         blame: dict[str, str] = {}
         if result.listed:
             every = fail_on == FAIL_ON_ANY
-            blame = {} if every else _blame(root, config, outcome.target.path, result.listed)
-            _print_findings(label, result.listed, every=every, blame=blame)
+            blamed = tuple(finding for finding in result.listed if finding not in false)
+            blame = {} if every else _blame(root, config, outcome.target.path, blamed)
+            _print_findings(label, result.listed, every=every, blame=blame, false=false)
         if result.comparison is not None:
             # The listed findings fail the run only when `violated` says so,
             # and the known ones, which the screen only counts, ride along as
@@ -155,6 +163,7 @@ def run_codescan(
                 severity = "error" if result.violated else "warning",
                 known    = json_findings.known_findings(scan.findings, result.listed, rules),
                 blame    = blame,
+                false    = false,
             )
         failed = failed or result.violated
         if result.records:
@@ -213,25 +222,28 @@ def _print_findings(
     *,
     every    : bool,
     blame    : Mapping[str, str] | None = None,
+    false    : Mapping[Finding, str] | None = None,
 ) -> None:
     """One stanza per finding: locator, rule, message wrapped at 80 columns.
 
     ``blame`` maps a finding's file to who changed it last (ADT #1023), one
     line under the message at its indent; a file it does not name gets none.
+    ``false`` maps a known false positive to its release pair (ADT #1140),
+    whose line takes that place instead.
     """
-    messages = tuple(_message(finding) for finding in findings)
     if every:
         # Every finding fails under `any`, so they read as `validate`'s errors.
-        _print_messages(f"ERRORS IN {label}:", messages)
-        return
-    print_adt_header(NEW_VIOLATIONS_HEADER.format(label=label))
+        print_adt_header(f"ERRORS IN {label}:")
+    else:
+        print_adt_header(NEW_VIOLATIONS_HEADER.format(label=label))
     print()
-    for index, (finding, message) in enumerate(zip(findings, messages, strict=True)):
+    for index, finding in enumerate(findings):
         if index:
             print()
-        for line in message_lines((message,)):
+        for line in message_lines((_message(finding),)):
             print(line)
-        attribution = (blame or {}).get(finding.file)
+        pair = (false or {}).get(finding)
+        attribution = known_line(pair) if pair else (blame or {}).get(finding.file)
         if attribution:
             print(f"{BLAME_INDENT}{attribution}")
     print()

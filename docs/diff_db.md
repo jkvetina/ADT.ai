@@ -118,7 +118,7 @@ LEGEND:
 
 - **The two exports run at the same time**, in project directories of their own, and the comparison is the longer of the two rather than their sum. `project init` runs once and its output is copied per side, so both sides export through identical settings and filters; the two trees are committed to a branch each afterwards, which is what `project stage` compares.
 - **APEX applications and ORDS definitions are not reported.** SQLcl puts the application's install script and the schema's whole ORDS definition in the artifact whether or not the two sides differ, and neither script opens a `CREATE`, `ALTER` or `DROP` of its own, so the rows they yield name nothing that would happen while the counts table above counts each as one more thing that moved.
-- Measured on a schema compared with itself: the two export branches byte-identical, `git diff` between them empty, and `releases/ords/<schema>/ords.sql` in the zip regardless. An artifact holding only those payloads therefore reads as `NO DIFFERENCES:`, which is what it is. REST definitions are compared for real by `-rest`, table rows by `-data`, and applications and APEX static files by [`-apex`](diff_apex.md).
+- Measured on a schema compared with itself: the two export branches byte-identical, `git diff` between them empty, and `releases/ords/<schema>/ords.sql` in the zip regardless. An artifact holding only those payloads therefore reads as `NO DIFFERENCES:`, which is what it is. REST definitions are compared for real by [`-rest`](diff_rest.md), table rows by [`-data`](diff_data.md), and applications and APEX static files by [`-apex`](diff_apex.md).
 
 <br>
 

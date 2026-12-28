@@ -89,15 +89,24 @@ def _payload_for(
     elif action == "split" and relative.endswith(".sql"):
         output = _clean_split_sql(payload, relative, application, enrichments, config, developers)
     elif action == "apexlang":
-        # LF whatever the database answered: a database whose APEX exports CRLF
-        # wrote a tree SQLcl's compiler cannot read, and on a whole application
-        # it crashed rather than failed (ADT #928, `shared/apexlang_line_endings`).
-        output = _normalize_text_line_endings(payload)
-        if relative == "shared-components/static-files.apx":
-            output = _drop_adt_payload_ignore(output)
+        output = apexlang_payload(payload, relative)
     else:
         output = payload
     return _override_apex_release(output, release) if relative.endswith(".sql") else output
+
+def apexlang_payload(payload: str, relative: str) -> str:
+    """One APEXlang member as `export_apex -apexlang` writes it into the tree.
+
+    LF whatever the database answered: a database whose APEX exports CRLF
+    wrote a tree SQLcl's compiler cannot read, and on a whole application it
+    crashed rather than failed (ADT #928, `shared/apexlang_line_endings`).
+    Public because `patch`'s readback compares an export with the tree, and
+    the two reads must not come to disagree about the bytes (ADT #1139).
+    """
+    output = _normalize_text_line_endings(payload)
+    if relative == "shared-components/static-files.apx":
+        output = _drop_adt_payload_ignore(output)
+    return output
 
 def _override_apex_release(payload: str, release: str | None) -> str:
     if not release:

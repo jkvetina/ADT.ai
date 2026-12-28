@@ -87,7 +87,13 @@ setx ADT_SCHEMA "CORE"
 setx ADT_KEY "your-password-key"
 ```
 
-`ADT_KEY` is reserved for ADT compatibility and future encrypted-password parity. Current ADT.ai does not decrypt encrypted connection or wallet passwords from it. Doctor redacts non-empty values.
+`ADT_KEY` is the key that encrypts and decrypts the passwords stored in a connection file. ADT.ai looks for it in this order:
+
+1. `-key` on the command line, for one run. It takes the key itself or the path of a key file.
+2. `ADT_KEY`, holding the key itself or the path of a key file. Prefer an owner-only key file: a literal value is visible in shell history.
+3. `ADT_KEY_CMD`, a command that prints the key, such as one that reads it from your secret manager.
+
+Set `ADT_KEY` or `ADT_KEY_CMD`, never both: with both set ADT.ai stops and asks you to unset one. A connection file whose secrets all come from commands needs no key. Doctor redacts a non-empty `ADT_KEY` and never prints its value. The [connection passwords](docs/connection_passwords.md) page covers storing, encrypting and rekeying them.
 
 ## Connections And Wallets
 

@@ -31,7 +31,7 @@ from adt_ai.doctor._base import (
     format_action_line,
     format_status_line,
 )
-from adt_ai.doctor.apexlang_floor import apexlang_sqlcl_shortfall
+from adt_ai.doctor.apexlang_floor import ApexlangShortfall, apexlang_sqlcl_shortfall
 from adt_ai.doctor.codescan_floor import codescan_sqlcl_shortfall
 from adt_ai.doctor.init import DoctorInitMixin
 from adt_ai.doctor.layout_check import schema_case_action_lines
@@ -293,7 +293,7 @@ class DoctorRunner(DoctorVersionMixin, DoctorUpgradeMixin, DoctorInitMixin):
         self.version_cache_dir   = version_cache_dir
         self.version_cache_ttl   = version_cache_ttl
         # Rewritten by every `run()`, before the version rows stream.
-        self._apexlang_sqlcl_shortfall = ""
+        self._apexlang_sqlcl_shortfall: ApexlangShortfall | None = None
         self._codescan_sqlcl_shortfall = ""
 
     def run(self, request: DoctorRequest) -> DoctorResult:

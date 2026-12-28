@@ -90,11 +90,15 @@ class ConfigLoader:
         # UTF-8 (a cp1250 Czech comment) and a value YAML builds and rejects
         # itself (`2026-13-45` has a date's shape and no date's month).
         try:
-            raw_data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            raw_data = yaml.safe_load(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, yaml.YAMLError) as error:
             raise InvalidConfigValueError(
                 f"COULD NOT READ CONFIG FILE: {path}\n\n{error}"
             ) from error
+        # Only an empty file is an empty mapping (`#1127`): `or {}` also turned
+        # `[]`, `false`, `0` and `''` into one, and the command ran on defaults.
+        if raw_data is None:
+            raw_data = {}
         if not isinstance(raw_data, dict):
             raise InvalidConfigValueError(
                 f"CONFIG FILE IS NOT A YAML MAPPING: {path}"
